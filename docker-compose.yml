@@ -1,0 +1,37 @@
+services:
+  opspilot:
+    build: .
+    ports:
+      - "127.0.0.1:${PORT:-8000}:8000"
+    env_file: .env
+    volumes:
+      - operations:/var/lib/opspilot
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    init: true
+
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["enterprise"]
+    environment:
+      POSTGRES_DB: opspilot
+      POSTGRES_USER: opspilot
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-opspilot-dev-change-me}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["enterprise"]
+    command: ["redis-server", "--appendonly", "yes"]
+    restart: unless-stopped
+
+volumes:
+  operations:
+  pgdata:

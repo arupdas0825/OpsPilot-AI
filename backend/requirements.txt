@@ -1,0 +1,13 @@
+fastapi==0.141.1
+uvicorn==0.52.1
+SQLAlchemy==2.0.45
+faiss-cpu==1.13.2
+numpy==2.3.5
+pypdf==6.21.4
+httpx==0.28.1
+python-multipart==0.0.32
+scikit-learn==1.10.0
+pandas==3.1.2
+pyotp==2.12.5
+python-jose[cryptography]==3.5.0
+websockets==17.4

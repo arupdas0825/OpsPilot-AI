@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: opspilot-ai
+  labels:
+    app: opspilot-ai
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: opspilot-ai
+  template:
+    metadata:
+      labels:
+        app: opspilot-ai
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+      containers:
+        - name: opspilot-ai
+          image: ghcr.io/opspilot-ai/opspilot-ai:2.0.0
+          ports:
+            - containerPort: 8000
+          envFrom:
+            - secretRef:
+                name: opspilot-secrets
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 8000
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 8000
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "768Mi"
+            limits:
+              cpu: "2000m"
+              memory: "2Gi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: opspilot-ai
+spec:
+  selector:
+    app: opspilot-ai
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8000
+  type: ClusterIP

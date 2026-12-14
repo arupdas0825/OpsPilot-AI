@@ -1,0 +1,23 @@
+{
+  "name": "opspilot-ai",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "lucide-react": "^0.562.0",
+    "react": "^19.2.3",
+    "react-dom": "^19.2.3",
+    "recharts": "^3.6.0",
+    "react-is": "^19.2.3"
+  },
+  "devDependencies": {
+    "vite": "^7.3.0",
+    "@tailwindcss/vite": "^4.1.18",
+    "tailwindcss": "^4.1.18",
+    "prettier": "^3.7.4"
+  }
+}
