@@ -2,9 +2,7 @@
 set -eu
 cd "$(dirname "$0")"
 if [ "${1:-}" = "--native" ]; then
-    if [ ! -f frontend/dist/index.html ]; then
-        (cd frontend && npm ci && npm run build)
-    fi
+    (cd frontend && npm ci --no-audit --no-fund && npm run build)
     python3 -m venv .venv
     .venv/bin/python -m pip install -r backend/requirements.txt
     cd backend

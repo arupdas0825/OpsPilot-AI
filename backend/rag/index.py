@@ -230,7 +230,10 @@ def extract_pdf_pages(raw: bytes) -> dict:
                 chunks = []
                 for img in getattr(page, "images", []):
                     pil = Image.open(io.BytesIO(img.data))
-                    chunks.append(pytesseract.image_to_string(pil, lang="eng+hin+ben"))
+                    languages = set(pytesseract.get_languages(config=""))
+                    selected = "+".join(l for l in ("eng", "hin", "ben") if l in languages)
+                    if selected and pil.width * pil.height <= 16000000:
+                        chunks.append(pytesseract.image_to_string(pil, lang=selected, timeout=10))
                 txt = "\n".join(chunks).strip()
                 if txt:
                     ocr_used = True
@@ -269,7 +272,7 @@ def retrieve(
     rows = []
     cross_rows = []
     for doc in docs:
-        if doc.expires_at and doc.expires_at < ts:
+        if (doc.expires_at and doc.expires_at <= ts) or (doc.effective_from or 0) > ts:
             continue
         for rule in doc.rules or []:
             for q in rule.get("questions", []):

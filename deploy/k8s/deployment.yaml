@@ -5,7 +5,9 @@ metadata:
   labels:
     app: opspilot-ai
 spec:
-  replicas: 2
+  replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: opspilot-ai
@@ -18,9 +20,22 @@ spec:
         runAsNonRoot: true
         runAsUser: 10001
         fsGroup: 10001
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: opspilot-state
+        - name: temp
+          emptyDir:
+            sizeLimit: 256Mi
       containers:
         - name: opspilot-ai
-          image: ghcr.io/opspilot-ai/opspilot-ai:2.0.0
+          image: opspilot-ai:2.0.1
+          imagePullPolicy: IfNotPresent
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/opspilot
+            - name: temp
+              mountPath: /tmp
           ports:
             - containerPort: 8000
           envFrom:
@@ -63,3 +78,13 @@ spec:
       port: 80
       targetPort: 8000
   type: ClusterIP
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: opspilot-state
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 2Gi

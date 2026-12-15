@@ -1,3 +1,4 @@
+import asyncio
 import datetime as dt
 import hmac
 import json
@@ -153,12 +154,12 @@ class VoiceStartInput(Input):
 class VoiceTurnInput(Input):
     utterance: str = Field(min_length=1, max_length=4000)
     barge_in: bool = False
-    noise_floor_db: float | None = None
+    noise_floor_db: float | None = Field(None, ge=-160, le=20, allow_inf_nan=False)
 
 
 class VoiceEndInput(Input):
     transfer: bool = False
-    target_agent: str = Field(default="executive", max_length=48)
+    target_agent: Literal["executive"] = "executive"
 
 
 class QaDecisionInput(Input):
@@ -203,6 +204,7 @@ class TrainingReviewInput(Input):
 
 
 class RoiInput(Input):
+    usd_to_inr: float = Field(default=84, gt=0, le=1000)
     employees: int = Field(default=100, ge=1, le=50000)
     daily_interactions: int = Field(default=5000, ge=10, le=2000000)
     aht_minutes: float = Field(default=6.0, ge=0.5, le=120.0)
@@ -294,9 +296,23 @@ def supervisor_or_manager(u=Depends(current)):
 
 
 def _resolve_tenant(u: User, requested_tenant: int | None) -> int:
-    if requested_tenant and u.role in ("manager", "auditor"):
+    home = u.tenant_id or 1
+    if requested_tenant is None or requested_tenant == home:
+        return home
+    if config.DEMO and u.role in ("manager", "auditor") and requested_tenant in (1, 2):
         return requested_tenant
-    return u.tenant_id or 1
+    fail(403, "Workspace not available")
+
+
+def _scope(u, row, tenant_id):
+    if not row or row.tenant_id != _resolve_tenant(u, tenant_id):
+        fail(404, "Record not found in this workspace")
+
+
+def operator(u=Depends(current)):
+    if u.role not in ("manager", "supervisor", "executive"):
+        fail(403, "Operational access required")
+    return u
 
 
 @router.post("/logout")
@@ -312,7 +328,7 @@ def logout(u=Depends(current), authorization: str = Header()):
 
 
 @router.post("/shift")
-def shift(u=Depends(current)):
+def shift(u=Depends(operator)):
     with db(True) as s:
         person = s.get(User, u.name)
         person.shift = 0 if person.shift else now()
@@ -328,7 +344,7 @@ def shift(u=Depends(current)):
 @router.get("/tenants")
 def list_tenants(u=Depends(current)):
     with db() as s:
-        if u.role in ("manager", "auditor"):
+        if config.DEMO and u.role in ("manager", "auditor"):
             rows = list(s.scalars(select(Tenant).order_by(Tenant.id)))
         else:
             rows = [s.get(Tenant, u.tenant_id or 1)]
@@ -336,7 +352,10 @@ def list_tenants(u=Depends(current)):
 
 
 @router.get("/workspace")
-def workspace(u=Depends(current), executive: bool = False, tenant_id: int | None = None):
+def workspace(u=Depends(current), executive: bool = False, tenant_id: int | None = None,
+              offset: int = 0, limit: int = 100, review_only: bool = False):
+    if offset < 0 or not 1 <= limit <= 500:
+        fail(422, "Use a non-negative offset and a page size of 1 to 500")
     limited = u.role not in ("manager", "supervisor") or executive
     tid = _resolve_tenant(u, tenant_id)
     with db(True) as s:
@@ -349,6 +368,12 @@ def workspace(u=Depends(current), executive: bool = False, tenant_id: int | None
                 Ticket.owner == ("executive" if u.role == "manager" else u.name),
                 Ticket.status.in_(["Approval", "Escalated"]),
             )
+        review = Ticket.status.in_(["Approval", "Escalated", "Reconcile"])
+        scoped = q.with_only_columns(func.count(Ticket.id))
+        review_count = s.scalar(scoped.where(review))
+        at_risk = s.scalar(scoped.where(Ticket.closed.is_(None), Ticket.due <= now() + 300))
+        if review_only:
+            q = q.where(review)
         q = q.order_by(
             case((Ticket.status == "Resolved", 1), else_=0),
             case((Ticket.status == "Resolved", -Ticket.closed), else_=Ticket.due),
@@ -356,7 +381,12 @@ def workspace(u=Depends(current), executive: bool = False, tenant_id: int | None
         )
         cfg = asdict(s.get(Config, 1))
         return {
-            "tickets": [asdict(t) for t in s.scalars(q.limit(500))],
+            "tickets": [asdict(t) for t in s.scalars(q.offset(offset).limit(limit))],
+            "count": review_count if review_only else s.scalar(scoped),
+            "review_count": review_count,
+            "at_risk": at_risk,
+            "offset": offset,
+            "limit": limit,
             "settings": cfg,
             "shift": person.shift,
             "tenant_id": tid,
@@ -427,11 +457,13 @@ def metrics(u=Depends(manager), tenant_id: int | None = None):
 
 
 def accept(msg, actor):
-    tid = getattr(msg, "tenant_id", 1) or 1
+    tid = msg.tenant_id
+    if tid != 1 and not (config.DEMO and tid == 2):
+        fail(422, "Unknown intake workspace")
     with db() as s:
         old = s.scalar(select(Ticket).where(Ticket.external == msg.external))
         if old:
-            if old.text != redact(msg.text) or old.channel != msg.channel:
+            if old.tenant_id != tid or old.text != redact(msg.text) or old.channel != msg.channel:
                 fail(409, "Event ID was already used")
             return asdict(old)
     ts = now()
@@ -439,7 +471,7 @@ def accept(msg, actor):
     with db(True) as s:
         old = s.scalar(select(Ticket).where(Ticket.external == msg.external))
         if old:
-            if old.text != redact(msg.text) or old.channel != msg.channel:
+            if old.tenant_id != tid or old.text != redact(msg.text) or old.channel != msg.channel:
                 fail(409, "Event ID was already used")
             return asdict(old)
         t = ingest(s, msg.external, msg.channel, msg.text, n, ts, tenant_id=tid)
@@ -453,6 +485,7 @@ def accept(msg, actor):
 def create(msg: Message, u=Depends(manager)):
     if not config.DEMO:
         fail(403, "Use signed intake outside the demo")
+    _resolve_tenant(u, msg.tenant_id)
     return accept(msg, u.name)
 
 
@@ -472,10 +505,18 @@ async def hook(
     return {"id": t["id"], "status": t["status"]}
 
 
+def _valid_reference(s, ticket, ref):
+    doc = s.get(Sop, ref["doc"])
+    return bool(doc and doc.active and doc.tenant_id == ticket.tenant_id
+                and (doc.effective_from or 0) <= now()
+                and (doc.expires_at is None or doc.expires_at > now()))
+
+
 @router.post("/tickets/{tid}/action")
-def action(tid: int, data: Action, u=Depends(current)):
+def action(tid: int, data: Action, u=Depends(operator), tenant_id: int | None = None):
     with db(True) as s:
         t = s.get(Ticket, tid)
+        _scope(u, t, tenant_id)
         if not t:
             fail(404, "Ticket missing")
         if u.role != "manager" and t.owner != u.name:
@@ -504,7 +545,7 @@ def action(tid: int, data: Action, u=Depends(current)):
                 ref = t.decision["citation"]
                 if not t.reply or (
                     t.channel != "Call"
-                    and (not ref or not s.get(Sop, ref["doc"]).active)
+                    and (not ref or not _valid_reference(s, t, ref))
                 ):
                     fail(409, "Review the SOP and write an override")
             else:
@@ -590,9 +631,10 @@ def upload(file: UploadFile, u=Depends(manager), tenant_id: int = 1):
 
 
 @router.post("/sops/{sid}/publish")
-def publish(sid: int, data: Publication, u=Depends(manager)):
+def publish(sid: int, data: Publication, u=Depends(manager), tenant_id: int | None = None):
     with db(True) as s:
         doc = s.get(Sop, sid)
+        _scope(u, doc, tenant_id)
         if not doc or doc.rules:
             fail(409, "Upload a new revision to change published rules")
         for r in data.rules:
@@ -611,9 +653,10 @@ def publish(sid: int, data: Publication, u=Depends(manager)):
 
 
 @router.post("/sops/{sid}/retire")
-def retire(sid: int, u=Depends(manager)):
+def retire(sid: int, u=Depends(manager), tenant_id: int | None = None):
     with db(True) as s:
         doc = s.get(Sop, sid)
+        _scope(u, doc, tenant_id)
         if not doc or not doc.active:
             fail(404, "No active SOP")
         doc.active = False
@@ -622,9 +665,10 @@ def retire(sid: int, u=Depends(manager)):
 
 
 @router.post("/sops/{sid}/expiry")
-def set_sop_expiry(sid: int, data: SopExpiryInput, u=Depends(manager)):
+def set_sop_expiry(sid: int, data: SopExpiryInput, u=Depends(manager), tenant_id: int | None = None):
     with db(True) as s:
         doc = s.get(Sop, sid)
+        _scope(u, doc, tenant_id)
         if not doc:
             fail(404, "SOP not found")
         doc.expires_at = (
@@ -699,25 +743,25 @@ def history(u=Depends(current), tenant_id: int | None = None):
 
 
 @router.post("/audit/export")
-def audit_export(u=Depends(current)):
+def audit_export(u=Depends(current), tenant_id: int | None = None):
+    tid = _resolve_tenant(u, tenant_id)
     if u.role not in ("manager", "auditor"):
         fail(403, "Manager or Auditor access required")
     with db(True) as s:
         valid = integrity(s)
-        path = export_audit_checkpoint(s)
-        audit(s, u.name, "audit checkpoint exported", path=path, valid=valid)
+        path = export_audit_checkpoint(s, tid)
+        audit(s, u.name, "audit checkpoint exported", tenant_id=tid, path=path, valid=valid)
         return {"ok": valid, "valid": valid, "archive_path": path}
 
 
 @router.get("/reports/{date}")
-def download(date: dt.date, u=Depends(manager)):
+def download(date: dt.date, u=Depends(manager), tenant_id: int | None = None):
+    tid = _resolve_tenant(u, tenant_id)
     if date > day():
         fail(422, "Future date")
-    path = config.STATE / (str(date) + ".csv")
+    # Legacy on-disk snapshots can include multiple tenants.
     with db() as s:
-        data = (
-            path.read_bytes() if path.exists() else report(s, date).encode("utf-8-sig")
-        )
+        data = report(s, date, tid).encode("utf-8-sig")
     return Response(
         data,
         media_type="text/csv",
@@ -779,9 +823,11 @@ def agents_topology(u=Depends(manager), tenant_id: int | None = None):
 
 # --- Real-Time AI Voice Studio ---
 @router.get("/voice/orders")
-def voice_orders(u=Depends(current), tenant_id: int | None = None):
+def voice_orders(u=Depends(operator), tenant_id: int | None = None):
     tid = _resolve_tenant(u, tenant_id)
     with db() as s:
+        if not config.DEMO:
+            return []
         return [
             asdict(o)
             for o in s.scalars(select(Order).where(Order.tenant_id == tid).order_by(Order.id))
@@ -789,7 +835,7 @@ def voice_orders(u=Depends(current), tenant_id: int | None = None):
 
 
 @router.get("/voice/sessions")
-def voice_sessions(u=Depends(current), tenant_id: int | None = None):
+def voice_sessions(u=Depends(operator), tenant_id: int | None = None):
     tid = _resolve_tenant(u, tenant_id)
     with db() as s:
         return [
@@ -804,88 +850,101 @@ def voice_sessions(u=Depends(current), tenant_id: int | None = None):
 
 
 @router.post("/voice/sessions")
-def voice_start(data: VoiceStartInput, u=Depends(current)):
+def voice_start(data: VoiceStartInput, u=Depends(operator)):
     tid = _resolve_tenant(u, data.tenant_id)
     with db(True) as s:
+        if not s.get(Config, 1).voice_enabled:
+            fail(409, "Voice studio is disabled")
         vs = start_session(s, tid, data.caller_ref, data.language, data.noise_reduction)
         return asdict(vs)
 
 
+def _active_voice(s, vid, u, tenant_id):
+    vs = s.get(VoiceSession, vid)
+    _scope(u, vs, tenant_id)
+    if vs.status != "active":
+        fail(409, "Voice session already ended")
+    return vs
+
+
 @router.post("/voice/sessions/{vid}/turn")
-def voice_turn(vid: int, data: VoiceTurnInput, u=Depends(current)):
+def voice_turn(vid: int, data: VoiceTurnInput, u=Depends(operator), tenant_id: int | None = None):
     with db(True) as s:
-        vs = s.get(VoiceSession, vid)
-        if not vs:
-            fail(404, "Voice session not found")
-        if vs.status != "active":
-            fail(409, "Voice session already ended")
-        return process_voice_turn(
-            s, vs, data.utterance, barge_in=data.barge_in, noise_floor_db=data.noise_floor_db
-        )
+        vs = _active_voice(s, vid, u, tenant_id)
+        if not s.get(Config, 1).voice_enabled:
+            fail(409, "Voice studio is disabled")
+        if len(vs.transcript or []) >= 100:
+            fail(409, "Turn limit reached. End the call for review.")
+        return process_voice_turn(s, vs, **data.model_dump())
 
 
 @router.post("/voice/sessions/{vid}/end")
-def voice_end(vid: int, data: VoiceEndInput, u=Depends(current)):
+def voice_end(vid: int, data: VoiceEndInput, u=Depends(operator), tenant_id: int | None = None):
     with db(True) as s:
-        vs = s.get(VoiceSession, vid)
-        if not vs:
-            fail(404, "Voice session not found")
-        if vs.status != "active":
-            fail(409, "Voice session already ended")
-        return complete_voice_session(s, vs, transfer=data.transfer, target_agent=data.target_agent)
+        vs = _active_voice(s, vid, u, tenant_id)
+        result = complete_voice_session(s, vs, **data.model_dump())
+    deliver(result["ticket_id"])
+    with db() as s:
+        result["crm_synced"] = s.get(VoiceSession, vid).crm_synced
+        result["delivery"] = s.get(Ticket, result["ticket_id"]).status
+        result["simulated"] = config.DEMO
+    return result
+
+
+def _voice_event(token, vid, tenant_id, msg):
+    u = operator(current("Bearer " + token))
+    kind = msg.pop("type", "turn")
+    if kind == "turn":
+        data = VoiceTurnInput.model_validate(msg)
+        return {"type": "turn_result", **voice_turn(vid, data, u, tenant_id)}
+    if kind == "end":
+        data = VoiceEndInput.model_validate(msg)
+        return {"type": "ended", **voice_end(vid, data, u, tenant_id)}
+    if kind not in ("connected", "interrupt"):
+        fail(422, "Unsupported voice event")
+    with db(kind == "interrupt") as s:
+        vs = _active_voice(s, vid, u, tenant_id)
+        if kind == "interrupt":
+            vs.barge_in_count = (vs.barge_in_count or 0) + 1
+            kind = "interrupted"
+        return {"type": kind, "session_id": vid, "barge_in_count": vs.barge_in_count}
 
 
 @router.websocket("/ws/voice/{vid}")
-async def voice_ws(websocket: WebSocket, vid: int, token: str = ""):
-    if not token:
-        await websocket.close(code=4401)
-        return
-    with db() as s:
-        sess = s.get(Token, digest(token))
-        if not sess or sess.expires <= now():
+async def voice_ws(websocket: WebSocket, vid: int, tenant_id: int | None = None):
+    # Credentials travel in the first frame, never in URLs or access logs.
+    await websocket.accept()
+    try:
+        auth = await asyncio.wait_for(websocket.receive_json(), timeout=8)
+        if not isinstance(auth, dict) or not isinstance(auth.get("token"), str):
             await websocket.close(code=4401)
             return
-        vs = s.get(VoiceSession, vid)
-        if not vs or vs.status != "active":
-            await websocket.close(code=4404)
-            return
-
-    await websocket.accept()
-    await websocket.send_json({"type": "connected", "session_id": vid, "mode": "realtime-ws"})
-    try:
+        token = auth["token"]
+        msg = {"type": "connected"}
         while True:
-            raw = await websocket.receive_text()
+            try:
+                response = await run_in_threadpool(_voice_event, token, vid, tenant_id, msg)
+            except ValidationError:
+                response = {"type": "error", "detail": "Invalid voice event"}
+            except HTTPException as exc:
+                await websocket.send_json({"type": "error", "detail": exc.detail})
+                await websocket.close(code=4400 + exc.status_code % 100)
+                return
+            await websocket.send_json(response)
+            if response["type"] == "ended":
+                return
+            raw = await asyncio.wait_for(websocket.receive_text(), timeout=300)
+            if len(raw) > 20000:
+                await websocket.close(code=1009)
+                return
             msg = json.loads(raw)
-            msg_type = msg.get("type", "turn")
-            if msg_type == "interrupt":
-                with db(True) as s:
-                    vs = s.get(VoiceSession, vid)
-                    if vs:
-                        vs.barge_in_count = (vs.barge_in_count or 0) + 1
-                await websocket.send_json({"type": "interrupted", "session_id": vid})
-            elif msg_type == "turn":
-                utterance = str(msg.get("utterance", "")).strip()
-                with db(True) as s:
-                    vs = s.get(VoiceSession, vid)
-                    if not vs or vs.status != "active":
-                        await websocket.send_json({"type": "error", "detail": "Session closed"})
-                        break
-                    res = process_voice_turn(
-                        s,
-                        vs,
-                        utterance,
-                        barge_in=bool(msg.get("barge_in", False)),
-                        noise_floor_db=msg.get("noise_floor_db"),
-                    )
-                await websocket.send_json({"type": "turn_result", **res})
-            elif msg_type == "end":
-                with db(True) as s:
-                    vs = s.get(VoiceSession, vid)
-                    res = complete_voice_session(s, vs, transfer=bool(msg.get("transfer", False)))
-                await websocket.send_json({"type": "ended", **res})
-                break
+            if not isinstance(msg, dict):
+                await websocket.close(code=1007)
+                return
     except WebSocketDisconnect:
-        pass
+        return
+    except (ValueError, TimeoutError, KeyError):
+        await websocket.close(code=1008)
 
 
 # --- AI Quality Assurance ---
@@ -908,9 +967,10 @@ def qa_reviews(u=Depends(supervisor_or_manager), tenant_id: int | None = None):
 
 
 @router.post("/qa/reviews/{qid}/decide")
-def qa_decide(qid: int, data: QaDecisionInput, u=Depends(supervisor_or_manager)):
+def qa_decide(qid: int, data: QaDecisionInput, u=Depends(supervisor_or_manager), tenant_id: int | None = None):
     with db(True) as s:
         row = s.get(QaReview, qid)
+        _scope(u, row, tenant_id)
         if not row:
             fail(404, "QA review missing")
         row.supervisor_status = data.supervisor_status
@@ -1008,6 +1068,8 @@ def test_integration(
 ):
     tid = _resolve_tenant(u, tenant_id)
     with db(True) as s:
+        if data.ticket_id is not None:
+            _scope(u, s.get(Ticket, data.ticket_id), tid)
         return dispatch_connector_sync(
             s,
             tid,
@@ -1041,7 +1103,7 @@ def training_scenarios(u=Depends(current)):
 
 
 @router.get("/training/sessions")
-def training_sessions(u=Depends(current), tenant_id: int | None = None):
+def training_sessions(u=Depends(operator), tenant_id: int | None = None):
     tid = _resolve_tenant(u, tenant_id)
     with db() as s:
         q = select(TrainingSession).where(TrainingSession.tenant_id == tid)
@@ -1051,16 +1113,17 @@ def training_sessions(u=Depends(current), tenant_id: int | None = None):
 
 
 @router.post("/training/start")
-def training_start(data: TrainingStartInput, u=Depends(current)):
+def training_start(data: TrainingStartInput, u=Depends(operator), tenant_id: int | None = None):
     with db(True) as s:
-        sess = start_training(s, u.tenant_id or 1, u.name, data.scenario_id)
+        sess = start_training(s, _resolve_tenant(u, tenant_id), u.name, data.scenario_id)
         return asdict(sess)
 
 
 @router.post("/training/sessions/{tsid}/reply")
-def training_reply(tsid: int, data: TrainingReplyInput, u=Depends(current)):
+def training_reply(tsid: int, data: TrainingReplyInput, u=Depends(operator), tenant_id: int | None = None):
     with db(True) as s:
         sess = s.get(TrainingSession, tsid)
+        _scope(u, sess, tenant_id)
         if not sess:
             fail(404, "Training session missing")
         if u.role == "executive" and sess.trainee != u.name:
@@ -1069,9 +1132,10 @@ def training_reply(tsid: int, data: TrainingReplyInput, u=Depends(current)):
 
 
 @router.post("/training/sessions/{tsid}/review")
-def training_review(tsid: int, data: TrainingReviewInput, u=Depends(supervisor_or_manager)):
+def training_review(tsid: int, data: TrainingReviewInput, u=Depends(supervisor_or_manager), tenant_id: int | None = None):
     with db(True) as s:
         sess = s.get(TrainingSession, tsid)
+        _scope(u, sess, tenant_id)
         if not sess:
             fail(404, "Training session missing")
         sess.supervisor_approved = data.supervisor_approved
@@ -1091,14 +1155,14 @@ def training_review(tsid: int, data: TrainingReviewInput, u=Depends(supervisor_o
 @router.get("/analytics/predictive")
 def predictive_analytics(u=Depends(manager), tenant_id: int | None = None):
     tid = _resolve_tenant(u, tenant_id)
-    with db(True) as s:
+    with db() as s:
         return compute_predictive_intelligence(s, tid)
 
 
 @router.get("/workforce")
 def workforce(u=Depends(supervisor_or_manager), tenant_id: int | None = None):
     tid = _resolve_tenant(u, tenant_id)
-    with db(True) as s:
+    with db() as s:
         pred = compute_predictive_intelligence(s, tid)
         users = list(s.scalars(select(User).where(User.tenant_id == tid)))
         tickets = list(s.scalars(select(Ticket).where(Ticket.tenant_id == tid)))
@@ -1118,6 +1182,7 @@ def workforce(u=Depends(supervisor_or_manager), tenant_id: int | None = None):
             )
         return {
             "roster": roster,
+            "forecast_source": pred["models"]["volume_forecaster"],
             "staffing_forecast": pred["forecast_24h"][:12],
             "summary": pred["summary"],
         }
@@ -1139,6 +1204,8 @@ def pii_test(data: PiiTestInput, u=Depends(current)):
 def mfa_setup(u=Depends(current)):
     with db(True) as s:
         person = s.get(User, u.name)
+        if person.mfa_enabled:
+            fail(409, "Disable the current authenticator before replacing it")
         secret = generate_mfa_secret()
         person.mfa_secret = secret
         audit(s, u.name, "mfa secret generated", tenant_id=person.tenant_id or 1)
@@ -1161,9 +1228,11 @@ def mfa_verify(data: MfaVerifyInput, u=Depends(current)):
 
 
 @router.post("/auth/mfa/disable")
-def mfa_disable(u=Depends(current)):
+def mfa_disable(data: MfaVerifyInput, u=Depends(current)):
     with db(True) as s:
         person = s.get(User, u.name)
+        if not person.mfa_enabled or not verify_totp(person.mfa_secret, data.code):
+            fail(403, "Current authenticator code required")
         person.mfa_enabled = False
         person.mfa_secret = ""
         audit(s, u.name, "mfa disabled", tenant_id=person.tenant_id or 1)
@@ -1183,6 +1252,8 @@ def oidc_demo_login(data: OidcDemoLoginInput):
         user = s.get(User, data.username)
         if not user:
             fail(404, "User missing")
+        if user.mfa_enabled:
+            fail(401, "Use password and MFA to sign in")
         assertion = sign_oidc_assertion(
             f"entra-oid-{user.name}", user.name, user.role, user.tenant_id or 1
         )
@@ -1210,13 +1281,16 @@ def oidc_demo_login(data: OidcDemoLoginInput):
 
 
 @router.get("/metrics/prometheus")
-def prometheus_metrics():
+def prometheus_metrics(u=Depends(current), tenant_id: int | None = None):
+    if u.role not in ("manager", "auditor"):
+        fail(403, "Manager or auditor required")
+    tid = _resolve_tenant(u, tenant_id)
     with db() as s:
-        total = s.scalar(select(func.count(Ticket.id))) or 0
-        auto = s.scalar(select(func.count(Ticket.id)).where(Ticket.automatic.is_(True), Ticket.closed.is_not(None))) or 0
-        escalated = s.scalar(select(func.count(Ticket.id)).where(Ticket.status == "Escalated")) or 0
-        voice_cnt = s.scalar(select(func.count(VoiceSession.id))) or 0
-        qa_avg = s.scalar(select(func.avg(QaReview.overall_score))) or 0
+        total = s.scalar(select(func.count(Ticket.id)).where(Ticket.tenant_id == tid)) or 0
+        auto = s.scalar(select(func.count(Ticket.id)).where(Ticket.tenant_id == tid).where(Ticket.automatic.is_(True), Ticket.closed.is_not(None))) or 0
+        escalated = s.scalar(select(func.count(Ticket.id)).where(Ticket.tenant_id == tid).where(Ticket.status == "Escalated")) or 0
+        voice_cnt = s.scalar(select(func.count(VoiceSession.id)).where(VoiceSession.tenant_id == tid)) or 0
+        qa_avg = s.scalar(select(func.avg(QaReview.overall_score)).where(QaReview.tenant_id == tid)) or 0
     lines = [
         "# HELP opspilot_tickets_total Total processed interactions",
         "# TYPE opspilot_tickets_total counter",

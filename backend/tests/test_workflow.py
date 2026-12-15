@@ -2,6 +2,7 @@
 import json
 
 import unittest, tempfile, os, io, datetime as dt
+os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL", "")
 from unittest.mock import patch
 
 tmp = tempfile.TemporaryDirectory()

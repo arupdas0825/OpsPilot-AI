@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from core import config
 from core.security import signature
-from models.database import Config, CrmSyncLog, Ticket, audit, db, now
+from models.database import Config, CrmSyncLog, Ticket, VoiceSession, audit, db, now
 from rag.index import retrieve
 
 
@@ -45,7 +45,7 @@ def deliver(tid):
                 or not match["exact"]
                 or match["score"] < cfg.threshold
                 or match["doc"] != t.decision["citation"]["doc"]
-                or not t.reply.startswith(match["answer"])
+                or t.reply != match["answer"]
             ):
                 t.status = "Escalated"
                 t.automatic = False
@@ -57,6 +57,8 @@ def deliver(tid):
         payload = {
             "idempotency_key": key,
             "external_id": t.external,
+            "tenant_id": t.tenant_id,
+            "provider": provider,
             "channel": t.channel,
             "reply": t.reply,
             "notes": t.decision,
@@ -114,6 +116,10 @@ def deliver(tid):
         t.status = "Resolved" if receipt else "Reconcile"
         if receipt:
             t.closed = now()
+            if t.channel == "Call":
+                voice = s.scalar(select(VoiceSession).where(VoiceSession.ticket_id == tid))
+                if voice:
+                    voice.crm_synced = True
         s.add(
             CrmSyncLog(
                 tenant_id=t.tenant_id or 1,

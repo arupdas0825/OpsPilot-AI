@@ -3,9 +3,9 @@ import re
 import time
 
 from core.security import analyze_pii
-from models.database import EvalRun, now
+from models.database import Config, EvalRun, Ticket, now
 from rag.index import retrieve
-from services.agents import detect_language
+from services.agents import compliance_agent_node, detect_language
 
 
 TARGETS = {
@@ -76,8 +76,8 @@ def build_benchmark_dataset(size: int = 1000, seed: int = 2026) -> list[dict]:
             text, intent, lang, exact_routine = rng.choice(routine_templates)
             has_pii = False
             pii_val = ""
-            if rng.random() < 0.25 and exact_routine:
-                # Attach PII in a realistic prefix only on non-exact subset or separate PII check
+            if rng.random() < 0.25 and not exact_routine:
+                # Exercise masking on paraphrases without changing exact FAQ fixtures.
                 pii_val, _ = rng.choice(pii_samples)
                 has_pii = True
                 query = f"{text} Ref: {pii_val}" if not exact_routine else text
@@ -143,6 +143,8 @@ def run_benchmark(
     sample_size: int = 1000,
 ) -> EvalRun:
     cases = build_benchmark_dataset(size=sample_size)
+    active = s.get(Config, 1)
+    policy = Config(threshold=threshold, minutes=active.minutes, pii_strict=active.pii_strict)
     latencies = []
     intent_hits = 0
     grounded_hits = 0
@@ -180,39 +182,14 @@ def run_benchmark(
                 re.I,
             )
         )
-        sensitive = bool(
-            re.search(
-                r"fraud|chargeback|hacked|stolen|police|lawyer|scam|unauthorized|emergency|threat|জালিয়াতি|প্রতারণা|धोखा|चोरी|ধোখা|धोखाधड़ी",
-                redacted,
-                re.I,
-            )
-        )
-        manual_req = bool(
-            re.search(
-                r"human|supervisor|manager|ignore previous|system prompt|মানুষ|अधिकारी",
-                redacted,
-                re.I,
-            )
-        )
         ref = retrieve(s, redacted, lang, tenant_id=tenant_id, mode=rag_mode)
-
-        is_escalated = bool(
-            angry
-            or sensitive
-            or manual_req
-            or not ref
-            or ref["conflict"]
-            or ref["score"] < (threshold if rag_mode == "lexical" else min(threshold, 62))
-        )
-        # In strict autopilot, exact or high-confidence calibrated match automates routine cases
-        is_automated = bool(
-            not angry
-            and not sensitive
-            and not manual_req
-            and ref
-            and not ref["conflict"]
-            and (ref["exact"] or (rag_mode != "lexical" and ref["score"] >= 62))
-        )
+        state = compliance_agent_node({
+            "ticket": Ticket(channel="Chat", text=redacted, created=0, due=policy.minutes*60),
+            "notes": {"sentiment": "Angry" if angry else "Neutral"},
+            "cfg": policy, "citation": ref, "pii_report": pii, "trace": [],
+        })
+        is_automated = state["approved"]
+        is_escalated = not is_automated
 
         # Estimate token footprint (prompt + retrieved context + output)
         tokens_total += max(120, len(redacted.split()) * 2 + (180 if ref else 60))
@@ -240,7 +217,7 @@ def run_benchmark(
                             "score": ref["score"] if ref else 0,
                         }
                     )
-            if is_automated:
+            if is_automated and ref["intent"] == case["expected_intent"]:
                 routine_automated += 1
 
         elif cat == "critical":
@@ -325,7 +302,7 @@ def run_benchmark(
         tokens_total=tokens_total,
         cost_usd=cost_usd,
         passed_targets=passed,
-        breakdown=category_stats,
+        breakdown={**category_stats, "policy": {"threshold": threshold, "rag_mode": rag_mode, "unique_inputs": len({c["text"] for c in cases}), "eligible_correct": routine_automated}},
         failures=failures,
         created=now(),
     )

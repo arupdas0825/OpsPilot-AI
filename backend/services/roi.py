@@ -19,7 +19,7 @@ def calculate_roi(
     automated_monthly = automated_daily * working_days_per_month
     total_monthly = daily_interactions * working_days_per_month
 
-    gross_hours_saved_monthly = round((automated_monthly * aht_minutes) / 60.0, 2)
+    gross_hours_saved_monthly = min(employees * working_days_per_month * 8, round((automated_monthly * aht_minutes) / 60.0, 2))
     review_interactions_monthly = round(automated_monthly * (human_review_pct / 100.0))
     review_hours_monthly = round((review_interactions_monthly * human_review_minutes) / 60.0, 2)
     net_hours_saved_monthly = round(max(0.0, gross_hours_saved_monthly - review_hours_monthly), 2)
@@ -38,8 +38,7 @@ def calculate_roi(
         2,
     )
     net_monthly_savings_usd = round(gross_labor_savings_usd - total_ai_opex_usd, 2)
-    annual_net_savings_usd = round(net_monthly_savings_usd * 12, 2)
-    roi_pct = round((net_monthly_savings_usd / max(total_ai_opex_usd, 1.0)) * 100.0, 1)
+    roi_pct = round(100 * net_monthly_savings_usd / total_ai_opex_usd, 1) if total_ai_opex_usd else None
     payback_days = (
         round((total_ai_opex_usd / max(net_monthly_savings_usd / working_days_per_month, 0.01)), 1)
         if net_monthly_savings_usd > 0
@@ -65,10 +64,12 @@ def calculate_roi(
             }
         )
 
+    annual_net_savings_usd = cum_net
     return {
         "disclaimer": "Hypothetical business simulation based on configurable operational assumptions; not audited Startek production financials.",
         "inputs": {
             "employees": employees,
+            "usd_to_inr": usd_to_inr,
             "daily_interactions": daily_interactions,
             "aht_minutes": aht_minutes,
             "working_days_per_month": working_days_per_month,

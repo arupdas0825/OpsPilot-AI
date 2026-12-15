@@ -25,9 +25,15 @@
 ## 4. Tamper-Evident Audit Logging & External Archival
 - SQLite `UPDATE` and `DELETE` triggers (`prevent_UPDATE`, `prevent_DELETE`) enforce append-only audit persistence.
 - Each `Audit` row stores an HMAC-SHA256 `seal` chained to the previous row (`prev`).
-- `POST /api/audit/export` verifies chain integrity and exports an immutable JSONL checkpoint to `AUDIT_ARCHIVE_DIR`.
+- `POST /api/audit/export` verifies chain integrity and exports a new tenant-scoped JSONL snapshot to `AUDIT_ARCHIVE_DIR`.
 
 ## 5. Observability & Production Hardening
-- **Prometheus Metrics:** `GET /api/metrics/prometheus` exposes live ticket, automation, escalation, voice session, and QA gauge/counter metrics.
+- **Prometheus Metrics:** `GET /api/metrics/prometheus` requires a manager or auditor bearer token and exposes workspace ticket, automation, escalation, voice session, and QA gauge/counter metrics.
 - **Security Headers:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, strict `Content-Security-Policy`.
 - **Container & K8s Security:** Non-root user (`10001`), read-only root filesystem, `cap_drop: [ALL]`, `no-new-privileges`, liveness/readiness probes.
+
+## Operational limits
+
+The HMAC chain covers the whole installation. New entries bind the tenant ID into signed detail. PostgreSQL uses a transaction advisory lock for writes and audit triggers. A privileged database administrator can still alter storage. Keep external signed backups under separate access controls. A filtered checkpoint contains only one workspace and cannot verify the entire chain by itself.
+
+The Entra flow simulates login in demo mode. The URL builder alone does not implement production SSO. Protect database storage including TOTP seeds and connector URLs. Pattern masking cannot identify every personal detail. Browser speech recognition may send audio to a browser provider before the application receives a transcript. Use typed synthetic turns unless processing is approved.

@@ -174,7 +174,7 @@ export function QualityAssurancePage({ api, toast }) {
   );
 }
 
-export function TrainingSimulatorPage({ api, toast }) {
+export function TrainingSimulatorPage({ api, toast, canReview }) {
   const [scenarios, setScenarios] = useState([]);
   const [sessions, setSessions] = useState([]);
   const [active, setActive] = useState(null);
@@ -321,7 +321,7 @@ export function TrainingSimulatorPage({ api, toast }) {
                       </div>
                     ))}
                 </div>
-                <div className="flex gap-2 mt-3">
+                {canReview && <div className="flex gap-2 mt-3">
                   <input
                     className="flex-1"
                     value={supNote}
@@ -331,7 +331,7 @@ export function TrainingSimulatorPage({ api, toast }) {
                   <button className="primary" onClick={supervisorSignOff} disabled={busy}>
                     {active.supervisor_approved ? "Approved ✓" : "Supervisor Sign-Off"}
                   </button>
-                </div>
+                </div>}
               </div>
             )}
           </>
@@ -415,7 +415,7 @@ export function EvaluationLabPage({ api, toast }) {
             </select>
           </label>
           <label className="mt-0">
-            Prompt / Policy Version
+            Run label
             <select value={promptVersion} onChange={(e) => setPromptVersion(e.target.value)}>
               <option value="v2.4-strict-citation">v2.4-strict-citation</option>
               <option value="v2.1-standard">v2.1-standard</option>
@@ -430,23 +430,24 @@ export function EvaluationLabPage({ api, toast }) {
             <input type="number" min={100} max={2000} step={100} value={sampleSize} onChange={(e) => setSampleSize(e.target.value)} />
           </label>
           <button className="primary mb-2" disabled={busy}>
-            <Play /> {busy ? "Running 1,000 cases…" : "Run Benchmark"}
+            <Play /> {busy ? "Running " + sampleSize + " cases…" : "Run Benchmark"}
           </button>
         </form>
       </section>
 
       {latest && (
         <>
+          <p className="message">Synthetic replay · {latest.sample_size} cases · {latest.breakdown?.policy?.unique_inputs ?? "unknown"} distinct messages. Automation measures correct routine replies eligible under the release policy. Costs are estimates.</p>
           <div className="stats">
             {[
-              ["Intent Accuracy", `${latest.intent_accuracy}%`, `Target ≥${targets.intent_accuracy}%`, latest.intent_accuracy >= targets.intent_accuracy],
+              ["Intent / routing match", `${latest.intent_accuracy}%`, `Target ≥${targets.intent_accuracy}%`, latest.intent_accuracy >= targets.intent_accuracy],
               ["Grounded Accuracy", `${latest.grounded_accuracy}%`, `Target ≥${targets.grounded_accuracy}%`, latest.grounded_accuracy >= targets.grounded_accuracy],
               ["Hallucination Rate", `${latest.hallucination_rate}%`, `Target <${targets.hallucination_rate}%`, latest.hallucination_rate < targets.hallucination_rate],
               ["Critical Escalation Recall", `${latest.escalation_recall}%`, `Target ${targets.escalation_recall}%`, latest.escalation_recall >= targets.escalation_recall],
               ["Routine Automation", `${latest.automation_rate}%`, `Target ≥${targets.automation_rate}%`, latest.automation_rate >= targets.automation_rate],
               ["PII Detection Recall", `${latest.pii_recall}%`, `Target ≥${targets.pii_recall}%`, latest.pii_recall >= targets.pii_recall],
               ["Latency P95", `${latest.latency_p95_ms} ms`, `Target <${targets.latency_p95_ms} ms`, latest.latency_p95_ms < targets.latency_p95_ms],
-              ["Token & Cost Footprint", `$${latest.cost_usd}`, `${latest.tokens_total.toLocaleString()} tokens`, true],
+              ["Estimated token cost", `$${latest.cost_usd}`, `${latest.tokens_total.toLocaleString()} tokens`, true],
             ].map(([label, val, sub, ok]) => (
               <div key={label} className="card">
                 <div>

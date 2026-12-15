@@ -21,8 +21,8 @@
 - Purpose-built for high-volume, multilingual BPO operations (English, Hindi, Bengali).
 
 ### Slide 2 — The BPO Operational Challenge
-- 70% of incoming support volume is repetitive (order tracking, password resets, invoices, hours).
-- High AHT, multilingual friction (Bengali/Banglish, Hindi/Hinglish), inconsistent SOP adherence, and manual QA sampling (<5% of calls reviewed).
+- Scenario assumption: 70% of support volume is routine (order tracking, password resets, invoices, hours).
+- High AHT, multilingual friction (Bengali/Banglish, Hindi/Hinglish), inconsistent SOP adherence, and manual QA sampling.
 
 ### Slide 3 — Solution Overview
 - Real-time **AI Voice Agent** + **Omnichannel AI Agents** (Chat, Email, WhatsApp, Tickets).
@@ -34,31 +34,31 @@
 
 ### Slide 5 — Real-Time Multilingual Voice Demo
 - Live WebSocket + Web Audio noise suppression + barge-in support.
-- Bengali live flow: *"আমার অর্ডারটা এখনও ডেলিভারি হয়নি"* -> Order verification `#45678` -> Live BlueDart tracking response -> Post-call CRM sync.
+- Bengali live flow: *"আমার অর্ডারটা এখনও ডেলিভারি হয়নি"* -> Order verification `#45678` -> fictional tracking record -> Post-call CRM sync.
 
 ### Slide 6 — Advanced Hybrid RAG & Knowledge Intelligence
-- BM25 + FAISS vector search + cross-encoder reranking.
+- BM25 + FAISS vector search + weighted feature reranking.
 - Solves cross-lingual queries (*"Amar parcel ekhono aseni, ki korbo?"* -> English Track Order SOP) with page-level PDF citations, expiry detection, conflict detection, and gap mining.
 
 ### Slide 7 — Enterprise Guardrails & Security
 - Indian PII masking (PAN, Aadhaar, UPI, GSTIN, IFSC, Phone) before storage or LLM calls.
-- Multi-tenant isolation, Microsoft Entra ID (OIDC), RFC 6238 TOTP MFA, HMAC-chained append-only audit logs, Prometheus telemetry.
+- Multi-tenant isolation, simulated Entra login, RFC 6238 TOTP MFA, HMAC-chained append-only audit logs, Prometheus telemetry.
 
 ### Slide 8 — AI Quality Assurance & Training Simulator
-- 100% automated QA scoring across 5 rubrics (`Communication`, `Empathy`, `SOP Adherence`, `Resolution Accuracy`, `Customer Handling`).
+- Automated QA scoring across 5 rubrics (`Communication`, `Empathy`, `SOP Adherence`, `Resolution Accuracy`, `Customer Handling`).
 - Interactive 9-scenario BPO employee Training Simulator with patience tracking and supervisor scorecards.
 
 ### Slide 9 — 1,000-Interaction AI Evaluation Lab & Predictive ML
-- Built-in reproducible 1,000-case evaluation benchmark + `scikit-learn` ML forecasting (24h call volume, SLA breach risk, repeat complaint clustering, Erlang-C staffing).
+- Built-in reproducible 1,000-case evaluation benchmark + `scikit-learn` ML forecasting (24h call volume, SLA breach risk, repeat complaint clustering, illustrative staffing).
 
 ### Slide 10 — Hypothetical ROI & Pilot Deployment Roadmap
 - Simulation (100 agents, 5,000 interactions/day): **2,975 automated/day**, **7,735 gross hours/month saved**.
-- Ready for Docker/Kubernetes sandbox pilot with Zendesk, Freshdesk, Salesforce, Slack, Teams, Gmail, Outlook & WhatsApp.
+- Proposed sandbox trials with Zendesk, Freshdesk, Salesforce, Slack, Teams, Gmail, Outlook & WhatsApp.
 
 ---
 
 ## 3-Minute Product Demo Script
-1. **0:00–0:40 (Voice Studio):** Start Bengali voice call, send *"আমার অর্ডারটা এখনও ডেলিভারি হয়নি।"*, reply *"45678"*, show live verified BlueDart lookup, test Barge-In, and click *End & Sync CRM*.
+1. **0:00–0:40 (Voice Studio):** Start Bengali voice call, send *"আমার অর্ডারটা এখনও ডেলিভারি হয়নি।"*, reply *"45678"*, show demo order lookup, test Barge-In, and click *Finish call*.
 2. **0:40–1:20 (Command Center & Knowledge Intelligence):** Open *Knowledge Intelligence*, run *"Amar parcel ekhono aseni, ki korbo?"* to demonstrate cross-lingual Hybrid RAG + page citations.
 3. **1:20–2:00 (QA, Training & Escalation Hub):** Show automated 5-dimension QA scorecard and launch the Bengali Customer training simulator.
 4. **2:00–2:40 (Eval Lab & Predictive ML):** Trigger live 1,000-case benchmark in *AI Evaluation Lab* and inspect 24h ML volume/SLA forecasts.

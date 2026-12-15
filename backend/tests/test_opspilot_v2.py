@@ -1,5 +1,6 @@
 """Comprehensive end-to-end tests for OpsPilot AI 2.0 enterprise modules."""
 import os
+os.environ["DATABASE_URL"] = os.getenv("TEST_DATABASE_URL", "")
 import tempfile
 import unittest
 
@@ -134,8 +135,9 @@ class OpsPilotV2Tests(unittest.TestCase):
             json={"language": "en"},
         ).json()
         with self.c.websocket_connect(
-            f"/api/ws/voice/{vs2['id']}?token={self.manager_token}"
+            f"/api/ws/voice/{vs2['id']}"
         ) as ws:
+            ws.send_json({"token": self.manager_token})
             conn_msg = ws.receive_json()
             self.assertEqual(conn_msg["type"], "connected")
             ws.send_json({"type": "interrupt"})
@@ -254,6 +256,9 @@ class OpsPilotV2Tests(unittest.TestCase):
             self.c.post("/api/auth/mfa/verify", headers=self.executive, json={"code": code}).status_code,
             200,
         )
+        self.assertEqual(self.c.post("/api/auth/mfa/setup", headers=self.executive).status_code, 409)
+        self.assertEqual(self.c.post("/api/auth/oidc/demo-login", json={"username":"executive"}).status_code, 401)
+        self.assertEqual(self.c.post("/api/auth/mfa/disable", headers=self.executive).status_code, 422)
         # Login without MFA code must now fail
         self.assertEqual(
             self.c.post("/api/login", json={"username": "executive", "password": "executive-local-5c!"}).status_code,
@@ -267,11 +272,147 @@ class OpsPilotV2Tests(unittest.TestCase):
             ).status_code,
             200,
         )
-        self.c.post("/api/auth/mfa/disable", headers=self.executive)
+        self.assertEqual(self.c.post("/api/auth/mfa/disable", headers=self.executive, json={"code": pyotp.TOTP(setup["secret"]).now()}).status_code, 200)
 
         # Prometheus + audit checkpoint export
-        prom = self.c.get("/api/metrics/prometheus")
+        self.assertEqual(self.c.get("/api/metrics/prometheus").status_code, 401)
+        prom = self.c.get("/api/metrics/prometheus", headers=self.manager)
         self.assertEqual(prom.status_code, 200)
         self.assertIn("opspilot_tickets_total", prom.text)
         exp = self.c.post("/api/audit/export", headers=self.manager).json()
         self.assertTrue(exp["valid"])
+
+    def test_tenant_boundaries_and_deduplication(self):
+        from services.reports import day
+        from core import config
+        from unittest.mock import patch
+
+        body = dict(text="What is our enterprise SLA?", channel="Email",
+                    tenant_id=2, external="tenant-check")
+        ticket = self.c.post("/api/tickets", headers=self.manager, json=body).json()
+        self.assertEqual(ticket["tenant_id"], 2)
+        self.assertIn("15-minute", ticket["reply"])
+        duplicate = self.c.post("/api/tickets", headers=self.manager,
+                                json={**body, "tenant_id": 1})
+        self.assertEqual(duplicate.status_code, 409)
+        for tid in (1, 2):
+            csv = self.c.get(f"/api/reports/{day()}?tenant_id={tid}", headers=self.manager)
+            self.assertEqual(f"\n{ticket['id']},Email," in csv.text, tid == 2)
+        self.assertEqual(self.c.get("/api/workspace?tenant_id=2",
+                                    headers=self.executive).status_code, 403)
+        with patch.object(config, "DEMO", False):
+            self.assertEqual(self.c.get("/api/workspace?tenant_id=2",
+                                        headers=self.manager).status_code, 403)
+
+    def test_voice_transfer_is_sticky_and_not_a_receipt(self):
+        vs = self.c.post("/api/voice/sessions", headers=self.manager,
+                         json={"language": "en"}).json()
+        path = f"/api/voice/sessions/{vs['id']}"
+        for text in ("My card was stolen", "How do I reset my password?"):
+            turn = self.c.post(path + "/turn", headers=self.manager, json={"utterance": text})
+            self.assertEqual(turn.status_code, 200)
+        result = self.c.post(path + "/end", headers=self.manager, json={}).json()
+        self.assertEqual(result["delivery"], "Escalated")
+        self.assertFalse(result["crm_synced"])
+        self.assertEqual(self.c.post(path + "/end", headers=self.manager, json={}).status_code, 409)
+
+    def test_voice_fails_closed_without_receipt(self):
+        from unittest.mock import patch
+        from core import config
+        vs = self.c.post("/api/voice/sessions", headers=self.manager, json={}).json()
+        path = f"/api/voice/sessions/{vs['id']}"
+        self.c.post(path + "/turn", headers=self.manager, json={"utterance": "45678"})
+        with patch.object(config, "DEMO", False), patch("services.delivery.httpx.post") as relay:
+            relay.return_value.json.return_value = {"confirmed": False}
+            result = self.c.post(path + "/end", headers=self.manager, json={}).json()
+            self.assertEqual(result["delivery"], "Reconcile")
+            self.assertFalse(result["crm_synced"])
+
+    def test_voice_tenant_and_payload_validation(self):
+        vs = self.c.post("/api/voice/sessions", headers=self.manager, json={"tenant_id": 2}).json()
+        path = f"/api/voice/sessions/{vs['id']}"
+        self.assertEqual(self.c.post(path + "/end", headers=self.executive, json={}).status_code, 404)
+        with self.c.websocket_connect(f"/api/ws/voice/{vs['id']}?tenant_id=2") as ws:
+            ws.send_json({"token": self.manager_token})
+            self.assertEqual(ws.receive_json()["type"], "connected")
+            ws.send_json({"type": "turn", "utterance": " "})
+            self.assertEqual(ws.receive_json()["type"], "error")
+            ws.send_json({"type": "end"})
+            self.assertEqual(ws.receive_json()["status"], "transferred")
+
+    def test_credential_revocation_on_socket(self):
+        login = self.c.post("/api/login", json={"username": "manager", "password": "manager-local-5c!"}).json()
+        headers = {"Authorization": "Bearer " + login["token"]}
+        vs = self.c.post("/api/voice/sessions", headers=headers, json={}).json()
+        with self.c.websocket_connect(f"/api/ws/voice/{vs['id']}") as ws:
+            ws.send_json({"token": login["token"]})
+            self.assertEqual(ws.receive_json()["type"], "connected")
+            self.c.post("/api/logout", headers=headers)
+            ws.send_json({"type": "turn", "utterance": "hello"})
+            self.assertEqual(ws.receive_json()["type"], "error")
+
+    def test_disabled_connector_and_invalid_live_mode(self):
+        url = "/api/integrations/Freshdesk"
+        body = dict(mode="sandbox", enabled=False)
+        self.assertEqual(self.c.put(url, headers=self.manager, json=body).status_code, 200)
+        try:
+            self.assertEqual(self.c.post(url + "/test", headers=self.manager, json={}).status_code, 409)
+            self.assertEqual(self.c.put(url, headers=self.manager,
+                                        json={"mode": "live", "base_url": ""}).status_code, 422)
+        finally:
+            self.c.put(url, headers=self.manager, json={**body, "enabled": True})
+
+    def test_bengali_digits_and_actual_mask_count(self):
+        from core.security import redact
+        self.assertEqual(redact("সকাল ৯টা"), "সকাল ৯টা")
+        self.assertNotIn("১২৩৪", redact("১২৩৪ ৫৬৭৮ ৯০১২"))
+        data = self.c.post("/api/tickets", headers=self.manager,
+                           json={"channel":"Chat", "text":"Stolen card 1234567890123456"}).json()
+        self.assertEqual(data["decision"]["pii_entities"], 1)
+        self.assertEqual(data["decision"]["priority"], "Critical")
+
+    def test_roi_matches_ramp(self):
+        from services.roi import calculate_roi
+        data = calculate_roi()
+        self.assertEqual(data["financials"]["annual_net_savings_usd"],
+                         data["projection"][-1]["cumulative_net_usd"])
+
+    def test_volume_history_uses_ist_and_missing_hours(self):
+        from services.ml_analytics import volume_history, IST
+        from models.database import db, Ticket
+        import datetime as dt
+        end = dt.datetime(2025, 2, 1, 10, tzinfo=IST)
+        with db(True) as s:
+            for hours in [192, 2, 2, 0]:
+                s.add(Ticket(tenant_id=1, created=int(end.timestamp())-hours*3600))
+            s.flush()
+            hist, source = volume_history(s, 1, end)
+            self.assertEqual(len(hist), 192)
+            self.assertEqual(hist.volume.sum(), 3)
+            self.assertEqual(list(hist.hour.tail(2)), [8, 9])
+            self.assertEqual(list(hist.volume.tail(2)), [2, 0])
+            s.rollback()
+
+    def test_review_pagination(self):
+        pages = [self.c.get(f"/api/workspace?limit=1&offset={i}&review_only=true",
+                            headers=self.manager).json() for i in range(2)]
+        self.assertEqual(pages[0]["review_count"], pages[1]["count"])
+        self.assertGreaterEqual(pages[0]["count"], 2)
+        self.assertNotEqual(pages[0]["tickets"][0]["id"], pages[1]["tickets"][0]["id"])
+        self.assertEqual(self.c.get("/api/workspace?offset=-1", headers=self.manager).status_code, 422)
+
+    def test_ocr_single_language(self):
+        import io
+        import shutil
+        from PIL import Image, ImageDraw, ImageFont
+        from rag.index import extract_pdf_pages
+        if not shutil.which("tesseract"):
+            self.skipTest("Tesseract not installed")
+        image = Image.new("RGB", (1200, 260), "white")
+        font = ImageFont.load_default(54)
+        ImageDraw.Draw(image).text((40, 70), "Open your dashboard", font=font, fill="black")
+        pdf = io.BytesIO()
+        image.save(pdf, format="PDF")
+        result = extract_pdf_pages(pdf.getvalue())
+        self.assertTrue(result["ocr_used"])
+        self.assertIn("dashboard", result["source"].lower())

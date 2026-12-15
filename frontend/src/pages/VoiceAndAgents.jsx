@@ -15,7 +15,7 @@ import {
   Zap,
 } from "lucide-react";
 
-export function CommandCenterPage({ api, toast, onNavigate }) {
+export function CommandCenterPage({ api, toast, onNavigate, demo }) {
   const [topo, setTopo] = useState(null);
   const [text, setText] = useState("Amar parcel ekhono aseni, ki korbo? Order 45678");
   const [channel, setChannel] = useState("Chat");
@@ -51,7 +51,7 @@ export function CommandCenterPage({ api, toast, onNavigate }) {
       <section className="card pad">
         <div className="line mb-3">
           <div>
-            <h2>Multi-Agent Orchestration Graph (LangGraph State Machine)</h2>
+            <h2>Multi-Agent Orchestration Graph (Local State Machine)</h2>
             <p>
               10 specialized agents coordinate routing, RAG retrieval, Indian PII compliance, CRM execution, QA scoring, and analytics.
             </p>
@@ -78,7 +78,7 @@ export function CommandCenterPage({ api, toast, onNavigate }) {
       <div className="panels equal">
         <form className="card" onSubmit={runOrchestration}>
           <h2>Live Multi-Agent Execution Test</h2>
-          <p>Dispatch a synthetic customer event through the 10-agent graph and inspect every agent hop.</p>
+          <p>{demo ? "Test the routing graph with a fictional event." : "Use signed webhook intake to create new cases."}</p>
           <label>
             Channel
             <select value={channel} onChange={(e) => setChannel(e.target.value)}>
@@ -107,7 +107,7 @@ export function CommandCenterPage({ api, toast, onNavigate }) {
               </button>
             ))}
           </div>
-          <button className="primary" disabled={busy}>
+          <button className="primary" disabled={busy || !demo}>
             <Zap /> {busy ? "Running Agents…" : "Run Multi-Agent Graph"}
           </button>
           {lastTicket && (
@@ -163,7 +163,7 @@ export function CommandCenterPage({ api, toast, onNavigate }) {
   );
 }
 
-export function VoiceStudioPage({ api, auth, toast }) {
+export function VoiceStudioPage({ api, auth, toast, tenantId, enabled }) {
   const [session, setSession] = useState(null);
   const [sessions, setSessions] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -223,13 +223,17 @@ export function VoiceStudioPage({ api, auth, toast }) {
       });
       setSession(vs);
       const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const wsUrl = `${proto}//${window.location.host}/api/ws/voice/${vs.id}?token=${encodeURIComponent(auth.token)}`;
+      const wsUrl = `${proto}//${window.location.host}/api/ws/voice/${vs.id}?tenant_id=${tenantId}`;
       try {
         const ws = new WebSocket(wsUrl);
-        ws.onopen = () => setWsConnected(true);
-        ws.onclose = () => setWsConnected(false);
+        ws.onopen = () => ws.send(JSON.stringify({token: auth.token}));
+        ws.onclose = () => { if (wsRef.current === ws) setWsConnected(false); };
         ws.onmessage = (ev) => {
+          if (wsRef.current !== ws) return;
           const msg = JSON.parse(ev.data);
+          if (msg.type === "connected") setWsConnected(true);
+          if (msg.type === "error") toast(msg.detail);
+          if (msg.type === "interrupted") setSession(prev => prev && {...prev, barge_in_count: msg.barge_in_count});
           if (msg.type === "turn_result") {
             setSession((prev) =>
               prev
@@ -244,7 +248,7 @@ export function VoiceStudioPage({ api, auth, toast }) {
             );
             speak(msg.reply, msg.speech_locale);
           } else if (msg.type === "ended") {
-            toast(`Call finalized · QA ${msg.qa_score}/100 · CRM synced`);
+            toast(`Call finalized · QA ${msg.qa_score}/100 · Notes saved`);
             setSession(null);
             loadMeta();
           }
@@ -267,7 +271,7 @@ export function VoiceStudioPage({ api, auth, toast }) {
       bargeIn = true;
     }
     const noiseDb = Math.round(-60 + audioLevel * 0.4);
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+    if (wsConnected && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(
         JSON.stringify({
           type: "turn",
@@ -303,7 +307,7 @@ export function VoiceStudioPage({ api, auth, toast }) {
   function triggerInterrupt() {
     if (window.speechSynthesis) window.speechSynthesis.cancel();
     setSpeaking(false);
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+    if (wsConnected && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ type: "interrupt" }));
     }
     toast("Customer barge-in detected — AI speech interrupted");
@@ -318,9 +322,9 @@ export function VoiceStudioPage({ api, auth, toast }) {
       const res = await api(`/voice/sessions/${session.id}/end`, "POST", { transfer });
       if (wsRef.current) wsRef.current.close();
       toast(
-        transfer
+        res.status === "transferred"
           ? `Call transferred to Executive Hub (Ticket #${res.ticket_id})`
-          : `Call completed · QA ${res.qa_score}/100 · CRM synced`
+          : `Call completed · QA ${res.qa_score}/100 · ${res.simulated ? "Demo" : "Relay"}: ${res.delivery}`
       );
       setSession(null);
       loadMeta();
@@ -376,12 +380,15 @@ export function VoiceStudioPage({ api, auth, toast }) {
             sendTurn(said, speaking);
           }
         };
+        rec.onerror = () => { stopMic(); toast("Speech input unavailable. Use the text field."); };
+        rec.onend = () => { if (recRef.current === rec) stopMic(); };
         rec.start();
         recRef.current = rec;
-      }
+      } else { stopMic(); toast("Speech recognition unavailable. Use text input."); return; }
       setMicActive(true);
       toast("Microphone active with noise-reduction highpass filter");
     } catch {
+      stopMic();
       toast("Microphone access unavailable; use text/quick-turn voice simulation below");
     }
   }
@@ -389,6 +396,7 @@ export function VoiceStudioPage({ api, auth, toast }) {
   function stopMic() {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     if (recRef.current) {
+      recRef.current.onresult = recRef.current.onend = recRef.current.onerror = null;
       try { recRef.current.stop(); } catch {}
       recRef.current = null;
     }
@@ -409,7 +417,7 @@ export function VoiceStudioPage({ api, auth, toast }) {
       <div className="panels">
         <section className="card">
           <h2>AI Voice Controls</h2>
-          <p>Real-time WebSocket + WebRTC Audio Noise Gate + Multilingual Speech (BN / HI / EN).</p>
+          <p>{enabled ? "Browser speech may use third-party services. Use synthetic speech or type a turn." : "Voice disabled by manager."}</p>
           <label>
             Initial Call Language
             <select value={language} onChange={(e) => setLanguage(e.target.value)} disabled={!!session}>
@@ -425,12 +433,12 @@ export function VoiceStudioPage({ api, auth, toast }) {
               checked={noiseReduction}
               onChange={(e) => setNoiseReduction(e.target.checked)}
             />
-            Background Noise Reduction & VAD Gate
+            Browser microphone noise reduction
           </label>
 
           <div className="mt-4 flex flex-wrap gap-2">
             {!session ? (
-              <button className="primary w-full" onClick={startCall} disabled={busy}>
+              <button className="primary w-full" onClick={startCall} disabled={busy || !enabled}>
                 <PhoneCall /> Start Incoming Call
               </button>
             ) : (
@@ -445,7 +453,7 @@ export function VoiceStudioPage({ api, auth, toast }) {
                   <PhoneForwarded /> Transfer to Human
                 </button>
                 <button className="danger-btn" onClick={() => endCall(false)} disabled={busy}>
-                  <PhoneOff /> End & Sync CRM
+                  <PhoneOff /> Finish call
                 </button>
               </>
             )}

@@ -50,11 +50,11 @@ export function remaining(t, ts) {
   );
 }
 
-function TicketDetail({ t, ts, act, demo }) {
+function TicketDetail({ readOnly, t, ts, act, demo }) {
   const d = t.decision || {};
   const c = d.citation;
-  const open = ["Escalated", "Approval"].includes(t.status);
-  const reconcile = t.status === "Reconcile";
+  const open = !readOnly && ["Escalated", "Approval"].includes(t.status);
+  const reconcile = !readOnly && t.status === "Reconcile";
   const [edit, setEdit] = useState(false);
   const [reply, setReply] = useState(t.reply || "");
   const [reason, setReason] = useState("");
@@ -107,7 +107,7 @@ function TicketDetail({ t, ts, act, demo }) {
           <ShieldCheck /> PII filtered ({d.pii_entities ?? 0} masked)
         </span>
         <span>
-          <BookOpen /> {c ? `${c.score}% confidence` : "No SOP match"}
+          <BookOpen /> {c ? `${c.score}% similarity` : "No SOP match"}
         </span>
         <span>
           <Timer /> {d.threshold ?? 82}% threshold
@@ -226,10 +226,11 @@ export function TicketWorkspacePage({
   chosen,
   choose,
   act,
+  readOnly,
   mode = "queue", // "inbox" | "queue" | "escalations"
 }) {
   const [q, setQ] = useState("");
-  const [filter, setFilter] = useState(mode === "escalations" ? "Escalated" : "All");
+  const [filter, setFilter] = useState("All");
   const [channelFilter, setChannelFilter] = useState("All");
 
   const rows = work.tickets.filter((t) => {
@@ -326,6 +327,7 @@ export function TicketWorkspacePage({
           t={current}
           act={act}
           ts={ts}
+          readOnly={readOnly}
           demo={work.settings.demo}
         />
       ) : (
@@ -387,7 +389,7 @@ export function KnowledgeIntelligencePage({ api, toast }) {
       <section className="card pad">
         <div className="line mb-3">
           <div>
-            <h2>Cross-Lingual Hybrid RAG Sandbox (BM25 + FAISS Vector + Cross-Encoder Reranking)</h2>
+            <h2>Cross-Lingual Hybrid RAG Sandbox (BM25 + FAISS Vector + Feature Reranking)</h2>
             <p>
               Test Banglish, Hinglish, Bengali, Hindi, or English queries against English & multilingual SOPs with page-level citations.
             </p>

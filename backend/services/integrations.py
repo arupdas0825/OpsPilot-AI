@@ -1,6 +1,10 @@
 import base64
 import json
 import secrets
+import os
+from urllib.parse import urlsplit
+from fastapi import HTTPException
+from core import config
 
 import httpx
 from sqlalchemy import select
@@ -126,6 +130,18 @@ def list_connectors(s, tenant_id: int) -> list[dict]:
     return out
 
 
+def validate_live(url):
+    try:
+        parsed = urlsplit(url)
+        hosts = {h.strip().lower() for h in os.getenv("CONNECTOR_HOSTS", "").split(",") if h.strip()}
+        if (config.DEMO or parsed.scheme != "https" or parsed.hostname not in hosts
+                or parsed.username is not None or parsed.port not in (443, None)
+                or parsed.fragment or chr(92) in url):
+            raise ValueError
+    except ValueError:
+        raise ValueError("Live mode requires DEMO=false and an approved HTTPS host in CONNECTOR_HOSTS")
+
+
 def configure_connector(
     s,
     tenant_id: int,
@@ -145,8 +161,10 @@ def configure_connector(
     )
     if not row:
         raise ValueError("Unknown provider")
-    if mode == "live" and base_url and not base_url.startswith("https://"):
-        raise ValueError("Live connector endpoint must use HTTPS")
+    if mode == "live":
+        validate_live(base_url)
+    if row.base_url != base_url or row.account_label != account_label:
+        row.secret_enc = ""
     row.mode = mode
     row.base_url = base_url.strip()
     row.account_label = account_label.strip()
@@ -192,6 +210,15 @@ def dispatch_connector_sync(
             CrmConnector.tenant_id == tenant_id, CrmConnector.provider == provider
         )
     )
+    if not conn:
+        raise HTTPException(404, "Unknown connector")
+    if not conn.enabled:
+        raise HTTPException(409, "Enable and save the connector first")
+    if conn.mode == "live":
+        try:
+            validate_live(conn.base_url)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
     payload = _build_provider_payload(provider, subject, body)
     ts = now()
     status_code = 200
@@ -200,6 +227,8 @@ def dispatch_connector_sync(
 
     if conn and conn.mode == "live" and conn.base_url.startswith("https://"):
         token = decrypt_secret(conn.secret_enc)
+        if conn.secret_enc and not token:
+            raise HTTPException(409, "Reconfigure connector credentials")
         headers = {"Content-Type": "application/json"}
         if provider in ("Zendesk", "Freshdesk") and token:
             raw_auth = f"{conn.account_label}/token:{token}" if provider == "Zendesk" else f"{token}:X"
@@ -218,7 +247,7 @@ def dispatch_connector_sync(
         except httpx.HTTPError as exc:
             status_code = 502
             ok = False
-            response_data = {"error": str(exc)}
+            response_data = {"error": "Provider unavailable"}
             conn.last_status = "Connection failed"
     else:
         receipt = f"sandbox-{provider.lower().replace(' ', '-')}-{secrets.token_hex(5)}"

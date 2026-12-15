@@ -7,7 +7,8 @@ import pandas as pd
 from sklearn.ensemble import GradientBoostingClassifier, GradientBoostingRegressor
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
-from sqlalchemy import select
+from sqlalchemy import select, func
+from core import config
 
 from models.database import Ticket, User, now
 
@@ -38,6 +39,31 @@ def _build_synthetic_history(seed: int = 42) -> pd.DataFrame:
                 }
             )
     return pd.DataFrame(rows)
+
+
+IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
+
+
+def volume_history(s, tenant_id, hour):
+    """Use completed IST hours. A partial first day never supplies missing zeros."""
+    end = int(hour.timestamp())
+    start = end - 14 * 86400
+    oldest = s.scalar(select(func.min(Ticket.created)).where(Ticket.tenant_id == tenant_id))
+    if oldest is None or oldest > end - 7 * 86400:
+        if config.DEMO:
+            return _build_synthetic_history(), "Synthetic demo history"
+        return None, "Awaiting seven days of ticket history"
+    first = max(start, end - ((end - oldest) // 3600) * 3600)
+    counts = Counter((ts - first) // 3600 for ts in s.scalars(
+        select(Ticket.created).where(Ticket.tenant_id == tenant_id,
+                                     Ticket.created >= first, Ticket.created < end)))
+    rows = []
+    for index in range((end - first) // 3600):
+        t = dt.datetime.fromtimestamp(first + 3600 * index, IST)
+        rows.append(dict(hour=t.hour, dow=t.weekday(), is_weekend=int(t.weekday() >= 5),
+                         sin_h=math.sin(math.pi * t.hour / 12), cos_h=math.cos(math.pi * t.hour / 12),
+                         volume=counts[index]))
+    return pd.DataFrame(rows), f"{len(rows)} completed IST hours of workspace tickets"
 
 
 def _train_ticket_risk_models(tickets: list[Ticket]):
@@ -99,16 +125,14 @@ def compute_predictive_intelligence(s, tenant_id: int = 1) -> dict:
     users = list(s.scalars(select(User).where(User.tenant_id == tenant_id)))
 
     # 1. Time-series volume & peak-hour forecasting via GradientBoostingRegressor
-    hist = _build_synthetic_history()
+    now_dt = dt.datetime.now(IST).replace(minute=0, second=0, microsecond=0)
+    hist, source = volume_history(s, tenant_id, now_dt)
     feats = ["hour", "dow", "is_weekend", "sin_h", "cos_h"]
     vol_model = GradientBoostingRegressor(n_estimators=60, max_depth=3, random_state=42)
-    vol_model.fit(hist[feats], hist["volume"])
-
-    # Scale forecast slightly by current live ticket velocity
-    scale = max(1.0, len(tickets) / 12.0) if tickets else 1.0
-    now_dt = dt.datetime.now(dt.timezone(dt.timedelta(hours=5, minutes=30)))
+    if hist is not None:
+        vol_model.fit(hist[feats], hist["volume"])
     forecast_24h = []
-    for offset in range(24):
+    for offset in range(1, 25) if hist is not None else ():
         target = now_dt + dt.timedelta(hours=offset)
         h = target.hour
         dow = target.weekday()
@@ -123,7 +147,7 @@ def compute_predictive_intelligence(s, tenant_id: int = 1) -> dict:
                 }
             ]
         )
-        pred_vol = max(5, round(float(vol_model.predict(row)[0]) * min(scale, 2.5)))
+        pred_vol = max(0, round(float(vol_model.predict(row)[0])))
         # Erlang-C style staffing estimation assuming 6 min AHT, 85% auto rate on routine 70%
         residual_human_calls = pred_vol * (1.0 - 0.70 * 0.85)
         agents_needed = max(2, math.ceil((residual_human_calls * (6.0 / 60.0)) / 0.80) + 1)
@@ -139,13 +163,14 @@ def compute_predictive_intelligence(s, tenant_id: int = 1) -> dict:
     peak_hours = [x for x in forecast_24h if x["is_peak"]][:5]
 
     # 2. Per-ticket SLA breach, escalation probability & CSAT risk
-    breach_clf, esc_clf = _train_ticket_risk_models(tickets)
+    if config.DEMO:
+        breach_clf, esc_clf = _train_ticket_risk_models([])
     ch_map = {"Chat": 0, "Email": 1, "Ticket": 2, "Call": 3}
     ts_now = now()
     ticket_risks = []
     csat_at_risk = 0
 
-    for t in tickets[:30]:
+    for t in [ticket for ticket in tickets if not ticket.closed][:30] if config.DEMO else ():
         dec = t.decision or {}
         s_num = int(dec.get("score", 0))
         c_num = ch_map.get(t.channel, 0)
@@ -160,8 +185,6 @@ def compute_predictive_intelligence(s, tenant_id: int = 1) -> dict:
         csat_risk = round(min(99.0, max(5.0, (1 - s_num) * 28 + p_esc * 0.45)), 1)
         if csat_risk >= 55:
             csat_at_risk += 1
-        t.predicted_breach = p_breach
-        t.predicted_escalation = p_esc
         if not t.closed or p_breach >= 45 or p_esc >= 50:
             ticket_risks.append(
                 {
@@ -207,11 +230,12 @@ def compute_predictive_intelligence(s, tenant_id: int = 1) -> dict:
             pass
 
     active_staff = sum(1 for u in users if u.shift)
-    recommended_now = forecast_24h[0]["required_agents"] if forecast_24h else 4
+    recommended_now = forecast_24h[0]["required_agents"] if forecast_24h else 0
 
     return {
         "models": {
-            "volume_forecaster": "scikit-learn GradientBoostingRegressor (14d diurnal+calendar features)",
+            "volume_forecaster": source,
+            "risk_source": "Synthetic risk model" if config.DEMO else "Risk scoring requires calibrated labels",
             "sla_breach_classifier": "scikit-learn GradientBoostingClassifier",
             "escalation_classifier": "scikit-learn GradientBoostingClassifier",
             "repeat_detector": "TF-IDF Cosine Similarity Clustering",

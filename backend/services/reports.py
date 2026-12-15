@@ -1,6 +1,6 @@
 import csv, io, datetime as dt
 from sqlalchemy import select, or_
-from models.database import Config, Ticket, Audit, now, audit, db
+from models.database import Config, Tenant, Ticket, Audit, now, audit, db
 from core.config import STATE
 
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -10,12 +10,13 @@ def day():
     return dt.datetime.now(IST).date()
 
 
-def report(s, date):
+def report(s, date, tenant_id=1):
     start = int(dt.datetime.combine(date, dt.time(), tzinfo=IST).timestamp())
     end = start + 86400
     tickets = list(
         s.scalars(
             select(Ticket).where(
+                Ticket.tenant_id == tenant_id,
                 Ticket.created < end,
                 or_(Ticket.closed.is_(None), Ticket.closed >= start),
             )
@@ -38,7 +39,7 @@ def report(s, date):
     cutoff = min(now(), end - 1)
     closed = {x for x in tickets if x.closed and x.closed <= cutoff}
     due = list(
-        s.scalars(select(Ticket).where(Ticket.due >= start, Ticket.due <= cutoff))
+        s.scalars(select(Ticket).where(Ticket.tenant_id == tenant_id, Ticket.due >= start, Ticket.due <= cutoff))
     )
     met = sum(bool(x.closed and x.closed <= x.due) for x in due)
     w.writerow(
@@ -90,6 +91,7 @@ def report(s, date):
     w.writerow(["Shift event IST", "User", "Action"])
     for a in s.scalars(
         select(Audit).where(
+            Audit.tenant_id == tenant_id,
             Audit.ts >= start,
             Audit.ts < end,
             Audit.action.in_(["shift start", "shift end"]),
@@ -105,10 +107,11 @@ def eod():
         cfg = s.get(Config, 1)
         date = dt.date.fromisoformat(cfg.last_report) + dt.timedelta(days=1)
         while date < today:
-            path = STATE / (str(date) + ".csv")
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(report(s, date), encoding="utf-8-sig")
-            tmp.replace(path)
+            for tid in s.scalars(select(Tenant.id)):
+                path = STATE / (f"{date}.csv" if tid == 1 else f"{date}-{tid}.csv")
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text(report(s, date, tid), encoding="utf-8-sig")
+                tmp.replace(path)
+                audit(s, "scheduler", "EOD generated", tenant_id=tid, date=str(date))
             cfg.last_report = str(date)
-            audit(s, "scheduler", "EOD generated", date=str(date))
             date += dt.timedelta(days=1)

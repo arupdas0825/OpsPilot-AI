@@ -18,10 +18,10 @@ MANAGER = setting("MANAGER_PASSWORD", "manager-local-5c!")
 EXEC = setting("EXECUTIVE_PASSWORD", "executive-local-5c!")
 AUDIT = setting("AUDIT_SECRET", "demo-only-audit-key")
 HOOK = setting("WEBHOOK_SECRET", "demo-only-hook-key")
-SUPERVISOR = os.getenv("SUPERVISOR_PASSWORD", "supervisor-local-5c!" if DEMO else MANAGER)
-AUDITOR = os.getenv("AUDITOR_PASSWORD", "auditor-local-5c!" if DEMO else MANAGER)
+SUPERVISOR = setting("SUPERVISOR_PASSWORD", "supervisor-local-5c!")
+AUDITOR = setting("AUDITOR_PASSWORD", "auditor-local-5c!")
 
-if len({MANAGER, EXEC, AUDIT, HOOK}) != 4:
+if len({MANAGER, EXEC, AUDIT, HOOK, SUPERVISOR, AUDITOR}) != 6:
     raise RuntimeError("Use distinct secrets")
 
 TARGET = os.getenv("DELIVERY_URL", "")

@@ -1,71 +1,55 @@
-# OpsPilot AI 2.0 — Enterprise CX Automation Platform
+# OpsPilot AI
 
-> **Automate routine conversations. Empower human expertise.**
+An independent multilingual customer support prototype for a Kolkata operations team. It combines a React dashboard with FastAPI, SQLAlchemy, BM25, FAISS and scikit-learn. The local demo uses fictional policies and orders. No Startek systems or real customer records are included.
 
-OpsPilot AI 2.0 is a full-stack, multi-tenant Enterprise CX Automation Platform designed for high-volume multilingual BPO operations (English, Hindi, Bengali, Hinglish, Banglish). Built with **FastAPI**, **React + Tailwind + Recharts**, **FAISS**, **scikit-learn**, **SQLAlchemy**, and **WebSockets**.
+![Manager overview with SLA timers and review queue](docs/overview.png)
 
----
+## Run locally
 
-## Core Capabilities (2.0 Enterprise Upgrade)
+Use a fresh checkout. The first run downloads packages. Open http://127.0.0.1:8000 and choose **Manager demo**. Keep the demo on localhost.
 
-1. **Real-Time AI Voice Agent (`/api/ws/voice/{id}` & AI Voice Calling Studio)**
-   - Live bidirectional WebSocket voice pipeline + REST fallback.
-   - Browser Web Audio API noise suppression (120 Hz high-pass filter + RMS VAD meter), `SpeechRecognition` + `speechSynthesis` (`bn-IN`, `hi-IN`, `en-IN`), customer interruption (**barge-in**), automatic language detection, verified SQLite order lookups (e.g., `#45678`), human agent transfer, and automatic post-call CRM sync & QA scoring.
-2. **10-Agent Multi-Agent Architecture (`backend/services/agents.py`)**
-   - Stateful `StateGraph` orchestrator coordinating `SupervisorAgent`, `VoiceAgent`, `ChatAgent`, `EmailAgent`, `KnowledgeAgent`, `ComplianceAgent`, `CRMAgent`, `EscalationAgent`, `QualityAgent`, and `AnalyticsAgent` with full execution traces.
-3. **Advanced Hybrid RAG Knowledge System (`backend/rag/index.py`)**
-   - Cross-lingual concept-expanded FAISS vector search + saturation-normalized BM25 + cross-encoder reranking (handles Banglish/Hinglish like `"Amar parcel ekhono aseni, ki korbo?"` against English SOPs).
-   - Page-level PDF extraction & citations, scanned-page detection with optional OCR (`pytesseract`), SOP versioning, policy expiration, conflict detection, and knowledge gap mining.
-4. **8 Enterprise Integrations (`backend/services/integrations.py`)**
-   - **Zendesk**, **Freshdesk**, **Salesforce**, **Gmail**, **Microsoft Outlook**, **WhatsApp Business**, **Microsoft Teams**, and **Slack** — supporting Fernet-encrypted live HTTPS credentials and deterministic local sandbox dispatches.
-5. **AI Quality Assurance & 9-Scenario Training Simulator**
-   - Automated 5-dimension QA scoring (`Communication`, `Empathy`, `SOP Adherence`, `Resolution Accuracy`, `Customer Handling`), missed SOP diagnostics, suggested better responses, and supervisor review sign-off.
-   - Interactive roleplay simulator across 9 customer scenarios with live patience meter and supervisor-reviewable scorecards.
-6. **1,000-Interaction AI Evaluation Lab & Business ROI Calculator**
-   - Live reproducible 1,000-case multilingual benchmark measuring accuracy, hallucination rate, escalation recall, PII recall, P50/P95 latency, token footprint, and failure analysis.
-   - Interactive financial & capacity ROI simulator with 12-month projections.
-7. **Predictive Operations Intelligence (`scikit-learn` + `pandas`)**
-   - 24-hour volume & Erlang-C staffing forecast (`GradientBoostingRegressor`), SLA breach & escalation risk classifiers (`GradientBoostingClassifier`), CSAT risk scoring, and TF-IDF repeat complaint clustering.
-8. **Enterprise Security & 15-Page Dashboard**
-   - Multi-tenant isolation, Indian PII + Presidio-compatible masking (`PAN`, `Aadhaar`, `UPI`, `GSTIN`, `IFSC`, `Phone`, `Email`, `Secret`), RFC 6238 TOTP MFA (`pyotp`), Microsoft Entra ID OIDC helpers, HMAC-chained append-only audit log with JSONL checkpoint export, Prometheus metrics (`/api/metrics/prometheus`), Docker + PostgreSQL/Redis Compose profile, Kubernetes manifests (`deploy/k8s/`), and GitHub Actions CI.
+| Environment | Start | Stop |
+| --- | --- | --- |
+| Windows with Docker Desktop running Linux containers | run.bat | docker compose down |
+| Linux or macOS with Docker Compose v2 | sh setup.sh | docker compose down |
+| Windows with Python 3.12 and Node 24 | run.bat --native | Ctrl+C |
+| Linux with Python 3.12, venv, libgomp1 and Node 24 | sh setup.sh --native | Ctrl+C |
 
----
+Native launch rebuilds the UI and reads exported environment variables. Compose reads .env and keeps data in the operations volume. For scanned PDFs install Tesseract with the required language packs. The Dockerfile installs English, Bengali and Hindi. Text PDFs work without OCR. Verify extracted text before approving a policy.
 
-## 15 Functional Dashboard Pages
-`01` Executive Overview · `02` Live AI Command Center · `03` AI Voice Calling Studio · `04` Omnichannel Inbox · `05` Autonomous Ticket Queue · `06` Human Escalation Hub · `07` Knowledge Intelligence · `08` Quality Assurance · `09` AI Training Simulator · `10` Predictive Analytics · `11` Workforce Management · `12` AI Evaluation Lab · `13` Integration Marketplace · `14` Cost & ROI Analytics · `15` Security & Compliance Center
+Demo usernames are manager, executive, supervisor and auditor. Each local password is the username followed by **-local-5c!**. Never expose these accounts or demo SSO on a public server.
 
----
+## Try the workflow
 
-## Quick Start (Localhost)
+1. In New Interaction, submit “পাসওয়ার্ড ভুলে গেছি”. Inspect the approved reply and citation. Submit “My card was stolen” and open the review queue.
+2. In Security & Compliance Center switch to co-pilot mode. Submit “How do I track my order?” and review the draft in Executive View. Restore autopilot before trying the voice demo. Use separate logins to validate permissions. The manager preview retains manager credentials.
+3. In Voice Studio start a call. Use the Bengali quick turn and then 45678 for a fictional order lookup. Finish the call and inspect the ticket and QA record. A transfer request stays flagged for human review even if the caller continues speaking.
+4. In Knowledge Intelligence upload data/Notification_Preferences_Demo.pdf. Copy approved answer text from the extracted source, supply a question and language, then publish. Check the citation in the retrieval panel.
+5. In Evaluation Lab run the synthetic replay. Compare eligible replies with actual resolved cases on the dashboard. In Cost & ROI Analytics adjust review time and exchange rate, then export the assumptions and projection.
+6. Use Security & Compliance Center to download the workspace CSV for an IST date. The scheduler also writes daily snapshots under STATE_DIR.
 
-### Native Mode (Windows / macOS / Linux, Python 3.12+)
-1. Build frontend (already prebuilt in `frontend/dist/`):
-   ```sh
-   cd frontend
-   npm ci
-   npm run build
-   ```
-2. Install backend dependencies and run tests:
-   ```sh
-   python -m venv .venv
-   # Windows: .venv\Scripts\python.exe -m pip install -r backend\requirements.txt
-   cd backend
-   ..\.venv\Scripts\python.exe -m unittest discover -s tests -v
-   ..\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000
-   ```
-3. Open **http://127.0.0.1:8000** (API docs: **http://127.0.0.1:8000/docs**).
+## Verify changes
 
-### Demo Credentials (Synthetic Local Mode Only)
-- **Manager:** `manager` / `manager-local-5c!`
-- **Executive:** `executive` / `executive-local-5c!`
-- **Supervisor:** `supervisor` / `supervisor-local-5c!`
-- **Auditor:** `auditor` / `auditor-local-5c!`
+From the repository root in a disposable Python 3.12 environment with Node 24:
 
----
+~~~sh
+python -m pip install -r backend/requirements.txt
+(cd backend && python -m unittest discover -s tests -v)
+(cd frontend && npm ci && npm run build)
+python scripts/benchmark.py
+python -m pip install playwright
+python -m playwright install chromium
+python scripts/browser_smoke.py
+~~~
 
-## Documentation & Pitch Package
-- [Technical Architecture](docs/TECHNICAL_ARCHITECTURE.md)
-- [AI Evaluation Report (1,000-Case Benchmark)](docs/EVALUATION_REPORT.md)
-- [Business ROI Report](docs/ROI_REPORT.md)
-- [Security & Compliance](docs/SECURITY_AND_COMPLIANCE.md)
-- [Startek Pitch Deck & 45-Second Pitch](docs/STARTEK_PITCH_DECK.md)
+The browser script starts a disposable demo on port 8129. Keep that port free. CHROME can select an existing Chromium executable. For PostgreSQL, set TEST_DATABASE_URL to an empty disposable postgresql+psycopg database before the test command. Tests insert records and exercise database triggers. Never use a live database.
+
+## Integration boundaries
+
+- Demo managers and auditors can change workspaces. Operational settings are global. Outside demo, the built-in accounts and signed intake use workspace 1. Use a separate installation and secrets per client.
+- A live installation needs DEMO=false, a fresh volume, six distinct secrets of at least 16 characters from .env.example and an HTTPS DELIVERY_URL. Keep demo credentials out of service. Use TLS termination, restricted ingress and egress, backups and approved policies before connecting real systems.
+- POST /api/webhook accepts JSON with external, text and channel. Sign the raw bytes using HMAC-SHA256 with WEBHOOK_SECRET over the ASCII Unix timestamp, a dot and the body. Send the lowercase hex digest in X-Signature and timestamp in X-Timestamp. Event IDs must be globally unique. Delivery uses the same signing convention. The relay must return confirmed=true, the original idempotency_key and a non-empty receipt. An uncertain result goes to Reconcile for provider verification.
+- The marketplace sends explicit test events. Local sandbox dispatches are simulated. Live HTTPS tests require CONNECTOR_HOSTS (exact comma-separated hostnames) and approved provider configuration. Some providers require a custom gateway to supply recipients or transform payloads. Ticket delivery always uses the signed relay. No external provider certification or production SSO is claimed.
+- Use postgresql+psycopg:// for DATABASE_URL. The optional Compose profile starts auxiliary services but does not configure the application automatically. Redis is not required. Kubernetes requires a locally loaded opspilot-ai:2.0.1 image or your registry reference, an opspilot-secrets Secret and a default storage class. Keep a single replica for the in-process scheduler.
+
+[Architecture](docs/TECHNICAL_ARCHITECTURE.md) · [Evaluation](docs/EVALUATION_REPORT.md) · [ROI](docs/ROI_REPORT.md) · [Security](docs/SECURITY_AND_COMPLIANCE.md) · [Pitch](docs/STARTEK_PITCH_DECK.md)

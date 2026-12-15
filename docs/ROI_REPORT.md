@@ -35,6 +35,6 @@
 | Maintenance & Monitoring | -\$900.00 |
 | **Total AI OpEx** | **\$3,292.33** |
 | **Net Monthly Operational Savings** | **\$46,985.17** (~₹39,46,754 INR @ ₹84/\$) |
-| **Projected Annual Net Savings** | **\$563,822.04** |
+| **First-year net after 75% and 90% ramp in months 1 and 2** | **\$546,224.91** |
 | **Simulated ROI** | **1,427.1%** |
 | **Estimated Payback Period** | **1.8 days** |

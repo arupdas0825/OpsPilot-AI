@@ -52,11 +52,12 @@ def _normalize_digits(text: str) -> str:
 
 def analyze_pii(text: str) -> dict:
     """Presidio-compatible PII detector with custom Indian identity rules."""
-    s = _normalize_digits(text)
+    original = "".join(c for c in unicodedata.normalize("NFKC", text) if unicodedata.category(c) != "Cf")
+    s = _normalize_digits(original)
     entities = []
     occupied: list[tuple[int, int]] = []
     for entity_type, pattern, tag, score in PII_PATTERNS:
-        flags = 0 if entity_type in ("IN_GSTIN", "IN_IFSC") else re.I
+        flags = re.I
         for m in re.finditer(pattern, s, flags=flags):
             if any(not (m.end() <= a or m.start() >= b) for a, b in occupied):
                 continue
@@ -71,10 +72,9 @@ def analyze_pii(text: str) -> dict:
                     "recognizer": "OpsPilotIndianPresidioRecognizer",
                 }
             )
-    redacted = s
-    for _, pattern, tag, _ in PII_PATTERNS:
-        flags = 0 if tag in ("GSTIN", "IFSC") else re.I
-        redacted = re.sub(pattern, f"[{tag}]", redacted, flags=flags)
+    redacted = original
+    for entity in sorted(entities, key=lambda e: e["start"], reverse=True):
+        redacted = redacted[:entity["start"]] + "[" + entity["tag"] + "]" + redacted[entity["end"]:]
     return {
         "redacted": redacted,
         "entities": entities,

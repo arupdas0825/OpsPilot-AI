@@ -4,7 +4,7 @@ import re
 import httpx
 
 from core import config
-from core.security import redact
+from core.security import analyze_pii, redact
 from models.database import Config, Ticket, now
 from services.agents import detect_language, run_multi_agent_pipeline
 
@@ -97,16 +97,17 @@ def decide(s, t, n, tenant_id=1):
 
 def ingest(s, external, channel, text, n, created=None, tenant_id=1):
     ts = created or now()
+    pii = analyze_pii(text)
     t = Ticket(
         tenant_id=tenant_id,
         external=external,
         channel=channel,
-        text=redact(text),
+        text=pii["redacted"],
         owner="executive",
         created=ts,
         due=ts + s.get(Config, 1).minutes * 60,
     )
     s.add(t)
     s.flush()
-    decide(s, t, n, tenant_id=tenant_id)
+    run_multi_agent_pipeline(s, t, n, tenant_id=tenant_id, pii_report=pii)
     return t

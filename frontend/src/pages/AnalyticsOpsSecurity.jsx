@@ -26,38 +26,27 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { stamp } from "./TicketsAndKnowledge";
+import { stamp, remaining } from "./TicketsAndKnowledge";
 
 const dateFmt = (t) =>
   new Date(t * 1000).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" });
 
-export function ExecutiveOverviewPage({ work, metrics: m, ts, onNavigate, onNewInteraction }) {
-  const review = work.tickets.filter((t) =>
-    ["Approval", "Escalated", "Reconcile"].includes(t.status)
-  ).length;
-  const atRisk = work.tickets.filter((t) => !t.closed && t.due - ts <= 300).length;
+export function ExecutiveOverviewPage({ work, metrics: m, ts, onNavigate, openTicket }) {
+  const review = work.review_count;
+  const atRisk = work.at_risk;
   const autoRate = m ? Math.round((100 * m.auto) / (m.total || 1)) : 0;
 
   return (
     <div className="space-y-4">
-      <section className="card pad" style={{ background: "linear-gradient(120deg, var(--soft), var(--surface))" }}>
-        <div className="line flex-wrap gap-3">
-          <div>
-            <small className="text-[var(--accent)]">OPSPILOT AI 2.0 · ENTERPRISE CX AUTOMATION PLATFORM</small>
-            <h2 className="mt-1">Automate routine conversations. Empower human expertise.</h2>
-            <p className="mt-1">
-              Multilingual Voice + Omnichannel Multi-Agent Orchestration · Hybrid RAG · Indian PII Guardrails · Startek Pilot Ready
-            </p>
-          </div>
-          <div className="flex gap-2 flex-wrap">
-            {work.settings.demo && (
-              <button className="primary" onClick={onNewInteraction}>
-                Simulate Customer Interaction
-              </button>
-            )}
-            <button onClick={() => onNavigate(2)}>Open AI Voice Studio</button>
-            <button onClick={() => onNavigate(11)}>Open 1,000-Case Eval Lab</button>
-          </div>
+      <section className="card overview-banner">
+        <div>
+          <small>{work.settings.demo ? "SYNTHETIC DEMO" : "LIVE OPERATIONS"} · {work.settings.connector}</small>
+          <h2>{review ? review + (review === 1 ? " case needs review" : " cases need review") : "Review queue clear"}</h2>
+          <p>{atRisk ? atRisk + " open with less than five minutes left or overdue." : "No open cases within five minutes of the SLA."}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button onClick={() => onNavigate(2)}>Voice studio</button>
+          <button className="primary" onClick={() => onNavigate(5)}>Review queue</button>
         </div>
       </section>
 
@@ -99,19 +88,20 @@ export function ExecutiveOverviewPage({ work, metrics: m, ts, onNavigate, onNewI
           </section>
 
           <section className="card">
-            <h2>Platform Capabilities Snapshot</h2>
-            {[
-              ["Active Multi-Agent Graph", "10 specialized agents"],
-              ["RAG Engine Mode", work.settings.rag_mode || "hybrid_rerank"],
-              ["Primary CRM Relay", work.settings.connector],
-              ["Average Resolution Time", `${m.aht}s (Auto: ${m.auto_aht}s)`],
-              ["Late or Overdue", m.late],
-            ].map(([k, v]) => (
-              <div key={k} className="row line">
-                <p>{k}</p>
-                <b>{v}</b>
-              </div>
+            <div className="line">
+              <h2>Next for review</h2>
+              <button onClick={() => onNavigate(5)}>View all</button>
+            </div>
+            {work.tickets.filter(t=>["Escalated","Approval","Reconcile"].includes(t.status)).slice(0,4).map(t=>(
+              <button key={t.id} className="review-link" onClick={()=>openTicket(t.id)}>
+                <div className="truncate">
+                  <strong>{t.decision?.intent || "Needs review"}</strong>
+                  <p>#{1000 + t.id} · {t.channel} · {t.status}</p>
+                </div>
+                <span className={t.due-ts <= 300 ? "danger" : ""}>{remaining(t,ts)}</span>
+              </button>
             ))}
+            {!review && <p className="mt-4">All reviewed. New cases will appear here.</p>}
           </section>
         </div>
       )}
@@ -132,14 +122,16 @@ export function PredictiveAnalyticsPage({ api }) {
 
   if (!data) return <p>Training scikit-learn predictive models…</p>;
   const s = data.summary;
+  if (!data.forecast_24h.length) return <p className="message">{data.models.volume_forecaster}</p>;
 
   return (
     <div className="space-y-4">
+      <p className="message">{data.models.volume_forecaster} · {data.models.risk_source}. Staffing assumes 6 minutes per case, 70% routine, 85% automation on routine cases and 80% occupancy.</p>
       <div className="stats">
         <div className="card"><div><p>Next Hour Volume Forecast</p><strong>{s.next_hour_volume}</strong></div><span className="avatar blue"><TrendingUp /></span></div>
         <div className="card"><div><p>Peak Hours Ahead (24h)</p><strong>{s.peak_hours_count}</strong></div><span className="avatar orange"><Clock3 /></span></div>
         <div className="card"><div><p>CSAT At-Risk Tickets</p><strong>{s.csat_at_risk_cases}</strong></div><span className="avatar purple"><Activity /></span></div>
-        <div className="card"><div><p>Recommended Staff Now</p><strong>{s.recommended_staff_now}</strong></div><span className="avatar teal"><Users /></span></div>
+        <div className="card"><div><p>Next Hour Staffing</p><strong>{s.recommended_staff_now}</strong></div><span className="avatar teal"><Users /></span></div>
       </div>
 
       <section className="card pad">
@@ -224,6 +216,7 @@ export function WorkforcePage({ api, ts }) {
   return (
     <div className="space-y-4">
       <section className="card pad">
+        <p>Staffing scenario · {data.forecast_source}</p>
         <h2>Team Roster, Shift Coverage & Language Matrix (EN / HI / BN)</h2>
         <div className="table-wrap mt-3">
           <table>
@@ -282,8 +275,8 @@ export function IntegrationMarketplacePage({ api, toast }) {
     const [cRes, lRes] = await Promise.all([api("/integrations"), api("/integrations/logs")]);
     setConnectors(cRes.connectors || []);
     setLogs(lRes || []);
-    if (!selected && cRes.connectors?.length) {
-      const first = cRes.connectors[0];
+    if (cRes.connectors?.length) {
+      const first = cRes.connectors.find(x => x.id === selected?.id) || cRes.connectors[0];
       setSelected(first);
       setForm({ mode: first.mode, base_url: first.base_url, account_label: first.account_label, secret_token: "", enabled: first.enabled });
     }
@@ -319,7 +312,7 @@ export function IntegrationMarketplacePage({ api, toast }) {
       <div className="panels">
         <section className="card">
           <h2>8 Enterprise Integrations</h2>
-          <p>Configure live sandbox/production HTTPS credentials (Fernet-encrypted at rest) or run deterministic local sandbox dispatches.</p>
+          <p>Test saved settings. Demo mode supports local sandbox events only. Live tests require an approved host and may send data externally.</p>
           <div className="space-y-2 mt-3">
             {connectors.map((c) => (
               <button key={c.id} className={"doc " + (selected?.provider === c.provider ? "active" : "")} onClick={() => pick(c)}>
@@ -375,8 +368,9 @@ export function IntegrationMarketplacePage({ api, toast }) {
                   />
                 </label>
                 <div className="flex gap-2 mt-3">
+                  <label><input type="checkbox" style={{width:"auto"}} checked={form.enabled} onChange={e=>setForm({...form,enabled:e.target.checked})}/> Enabled</label>
                   <button className="primary">Save Connector</button>
-                  <button type="button" onClick={runTest}>Dispatch Test Event</button>
+                  <button type="button" disabled={!selected.enabled} onClick={runTest}>Dispatch Test Event</button>
                 </div>
               </form>
               {testResult && (
@@ -414,6 +408,7 @@ export function IntegrationMarketplacePage({ api, toast }) {
 
 export function RoiCalculatorPage({ api }) {
   const [inputs, setInputs] = useState({
+    usd_to_inr: 84,
     employees: 100,
     daily_interactions: 5000,
     aht_minutes: 6,
@@ -429,19 +424,26 @@ export function RoiCalculatorPage({ api }) {
   });
   const [res, setRes] = useState(null);
 
-  async function recalc(next = inputs) {
-    try {
-      setRes(await api("/roi/calculate", "POST", next));
-    } catch {}
-  }
+  const [pending, setPending] = useState(true);
   useEffect(() => {
-    recalc();
-  }, []);
+    let active = true;
+    const timer = setTimeout(async () => {
+      if (Object.values(inputs).some(v => v === "")) return;
+      try {
+        const next = await api("/roi/calculate", "POST", inputs);
+        if (active) setRes(next);
+      } catch {
+        if (active) setRes(null);
+      } finally {
+        if (active) setPending(false);
+      }
+    }, 300);
+    return () => { active = false; clearTimeout(timer); };
+  }, [inputs]);
 
   function updateField(k, v) {
-    const next = { ...inputs, [k]: Number(v) };
-    setInputs(next);
-    recalc(next);
+    setPending(true);
+    setInputs(prev => ({ ...prev, [k]: v === "" ? v : Number(v) }));
   }
 
   function downloadReport() {
@@ -460,13 +462,13 @@ export function RoiCalculatorPage({ api }) {
       {res && (
         <>
           <div className="notice">
-            <b>Hypothetical Business Simulation:</b> {res.disclaimer}
+            <b>{pending ? "Updating scenario. Previous estimates shown." : "Illustrative scenario"}</b> {res.disclaimer}
           </div>
           <div className="stats">
             <div className="card"><div><p>Automated / Day</p><strong>{res.volume.automated_daily_interactions.toLocaleString()}</strong></div><span className="avatar teal"><Bot /></span></div>
             <div className="card"><div><p>Gross Hours Saved / Mo</p><strong>{res.volume.gross_hours_saved_monthly.toLocaleString()} hrs</strong></div><span className="avatar blue"><Clock3 /></span></div>
             <div className="card"><div><p>Net Monthly Savings</p><strong>${res.financials.net_monthly_savings_usd.toLocaleString()}</strong><small>₹{res.financials.net_monthly_savings_inr.toLocaleString()} INR</small></div><span className="avatar teal"><Calculator /></span></div>
-            <div className="card"><div><p>Estimated ROI</p><strong>{res.financials.roi_pct}%</strong><small>Payback: {res.financials.payback_days ?? "-"} days</small></div><span className="avatar purple"><TrendingUp /></span></div>
+            <div className="card"><div><p>Estimated ROI</p><strong>{res.financials.roi_pct == null ? "N/A" : res.financials.roi_pct + "%"}</strong><small>Payback: {res.financials.payback_days ?? "-"} days</small></div><span className="avatar purple"><TrendingUp /></span></div>
           </div>
         </>
       )}
@@ -475,11 +477,14 @@ export function RoiCalculatorPage({ api }) {
         <section className="card">
           <div className="line mb-2">
             <h2>Operational & Cost Inputs</h2>
-            <button onClick={downloadReport}><Download /> Export JSON</button>
+            <button disabled={!res || pending} onClick={downloadReport}><Download /> Export JSON</button>
           </div>
           <div className="grid-cards">
             {[
               ["employees", "Employees"],
+              ["usd_to_inr", "INR per USD (assumption)"],
+              ["human_review_pct", "Review share (%)"],
+              ["human_review_minutes", "Minutes per review"],
               ["daily_interactions", "Daily Interactions"],
               ["aht_minutes", "AHT (Minutes)"],
               ["working_days_per_month", "Working Days / Month"],
@@ -535,7 +540,7 @@ export function RoiCalculatorPage({ api }) {
   );
 }
 
-export function SecurityCompliancePage({ api, work, toast, refresh, metrics, ts }) {
+export function SecurityCompliancePage({ manage, api, work, toast, refresh, metrics, ts }) {
   const { auto, threshold, minutes, connector, rag_mode = "hybrid_rerank", voice_enabled = true, pii_strict = true } = work.settings;
   const [form, setForm] = useState({ auto, threshold, minutes, connector, rag_mode, voice_enabled, pii_strict });
   const [auditData, setAuditData] = useState(null);
@@ -552,8 +557,7 @@ export function SecurityCompliancePage({ api, work, toast, refresh, metrics, ts 
       const [a, o] = await Promise.all([api("/audit"), api("/auth/oidc/url")]);
       setAuditData(a);
       setOidcInfo(o);
-      const pRes = await fetch("/api/metrics/prometheus");
-      if (pRes.ok) setPromText(await pRes.text());
+      setPromText(await api("/metrics/prometheus", "GET", null, "text"));
     } catch {}
   }
   useEffect(() => {
@@ -579,13 +583,14 @@ export function SecurityCompliancePage({ api, work, toast, refresh, metrics, ts 
 
   async function verifyMfa() {
     await api("/auth/mfa/verify", "POST", { code: mfaCode });
+    setMfaInfo(null); setMfaCode("");
     toast("MFA enabled on your account");
     refresh();
   }
 
   async function exportArchive() {
     const r = await api("/audit/export", "POST");
-    toast(`Immutable checkpoint exported: ${r.archive_path}`);
+    toast(`Checkpoint saved: ${r.archive_path}`);
     loadSecurity();
   }
 
@@ -602,8 +607,11 @@ export function SecurityCompliancePage({ api, work, toast, refresh, metrics, ts 
   return (
     <div className="space-y-4">
       <div className="panels equal">
-        <form className="card" onSubmit={saveSettings}>
-          <h2>Governance, Automation & EOD Reporting</h2>
+        {manage && <form className="card" onSubmit={saveSettings}>
+          <h2>Automation & EOD Reporting</h2>
+          <p>Policy settings apply to all workspaces. Reports cover the selected workspace only.</p>
+          <label><input style={{width:"auto"}} type="checkbox" checked={form.voice_enabled} onChange={e=>setForm({...form,voice_enabled:e.target.checked})}/> Enable Voice Studio</label>
+          <label><input style={{width:"auto"}} type="checkbox" checked={form.pii_strict} onChange={e=>setForm({...form,pii_strict:e.target.checked})}/> Require review after masking identifiers</label>
           <label>
             Automation Mode
             <select value={String(form.auto)} onChange={(e) => setForm({ ...form, auto: e.target.value === "true" })}>
@@ -614,7 +622,7 @@ export function SecurityCompliancePage({ api, work, toast, refresh, metrics, ts 
           <label>
             RAG Retrieval Engine
             <select value={form.rag_mode} onChange={(e) => setForm({ ...form, rag_mode: e.target.value })}>
-              <option value="hybrid_rerank">Hybrid BM25 + FAISS Vector + Cross-Encoder Rerank</option>
+              <option value="hybrid_rerank">BM25 + FAISS with feature reranking</option>
               <option value="lexical">Legacy Lexical Baseline</option>
             </select>
           </label>
@@ -637,7 +645,7 @@ export function SecurityCompliancePage({ api, work, toast, refresh, metrics, ts 
             <input type="date" value={reportDate} onChange={(e) => setReportDate(e.target.value)} style={{ width: "auto" }} />
             <button type="button" onClick={downloadCsv}><Download /> Download IST EOD CSV</button>
           </div>
-        </form>
+        </form>}
 
         <section className="card">
           <h2>Microsoft Entra ID (OIDC) & RFC 6238 TOTP MFA</h2>
@@ -648,7 +656,7 @@ export function SecurityCompliancePage({ api, work, toast, refresh, metrics, ts 
           <div className="row line">
             <p>Entra Client Configured</p>
             <span className={"pill " + (oidcInfo?.configured ? "Resolved" : "Approval")}>
-              {oidcInfo?.configured ? "Production Configured" : "Demo OIDC Simulation"}
+              {oidcInfo?.configured ? "Client ID configured only" : "Demo OIDC Simulation"}
             </span>
           </div>
           <div className="row line">
@@ -658,7 +666,13 @@ export function SecurityCompliancePage({ api, work, toast, refresh, metrics, ts 
             </span>
           </div>
           <div className="flex gap-2 mt-3 flex-wrap">
-            <button type="button" onClick={setupMfa}><KeyRound /> Generate TOTP MFA Secret</button>
+            {work.mfa_enabled ? <>
+              <input aria-label="Current authenticator code" placeholder="Current authenticator code" value={mfaCode} onChange={e=>setMfaCode(e.target.value)} />
+              <button type="button" disabled={mfaCode.length !== 6} onClick={async () => {
+                await api("/auth/mfa/disable","POST",{code:mfaCode});
+                setMfaCode(""); await refresh(); toast("MFA disabled");
+              }}>Disable MFA</button>
+            </> : <button type="button" onClick={setupMfa}><KeyRound /> Generate TOTP MFA Secret</button>}
           </div>
           {mfaInfo && (
             <div className="message mt-3">

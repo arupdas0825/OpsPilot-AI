@@ -30,17 +30,21 @@ flowchart TD
 
 ### 2.2 Real-Time AI Voice Agent (`backend/services/voice.py` + `VoiceStudioPage`)
 - Bidirectional WebSocket (`/api/ws/voice/{session_id}`) + REST fallback.
-- Browser Web Audio API pipeline with high-pass noise filter (120 Hz), RMS VAD energy meter, `SpeechRecognition` + `speechSynthesis` (`bn-IN`, `hi-IN`, `en-IN`), and instant **barge-in / customer interruption** handling.
-- Verified order database lookups (e.g., `#45678`) with automatic post-call QA scoring and `CrmSyncLog` persistence.
+- Browser Web Audio API pipeline with high-pass noise filter (120 Hz), microphone level meter, `SpeechRecognition` + `speechSynthesis` (`bn-IN`, `hi-IN`, `en-IN`), and instant **barge-in / customer interruption** handling.
+- Fictional demo order lookups (e.g., `#45678`) with automatic post-call QA scoring and `CrmSyncLog` persistence.
 
 ### 2.3 Advanced Hybrid RAG Knowledge System (`backend/rag/index.py`)
-- Combines **FAISS `IndexFlatIP`** dense vectors (with cross-lingual concept expansion across English, Hindi, Bengali, Hinglish, and Banglish), **Okapi BM25** with smooth saturation normalization, and a **pairwise cross-encoder reranker**.
+- Combines **FAISS `IndexFlatIP`** dense vectors (with cross-lingual concept expansion across English, Hindi, Bengali, Hinglish, and Banglish), **Okapi BM25** with smooth saturation normalization, and a **weighted feature reranker**.
 - Supports page-level PDF extraction (`pypdf`), scanned-page detection with optional Tesseract OCR, SOP revision lineage, policy expiration enforcement, conflict detection, and knowledge gap clustering.
 
 ### 2.4 Predictive Operations Intelligence (`backend/services/ml_analytics.py`)
-- **Volume & Peak-Hour Forecasting:** `scikit-learn` `GradientBoostingRegressor` trained on cyclical hour/day-of-week diurnal features + Erlang-C staffing calculation.
-- **SLA Breach & Escalation Risk:** `GradientBoostingClassifier` predicting per-ticket breach and escalation probabilities.
+- **Volume & Peak-Hour Forecasting:** `scikit-learn` `GradientBoostingRegressor` trained on cyclical hour/day-of-week diurnal features + occupancy-based staffing estimate.
+- **SLA Breach & Escalation Risk:** `GradientBoostingClassifier` using simulated labels in demo mode only.
 - **Repeat Complaint Detection:** `TfidfVectorizer` + cosine similarity clustering.
 
 ### 2.5 Enterprise Integrations (`backend/services/integrations.py`)
 - Unified integration layer for **Zendesk**, **Freshdesk**, **Salesforce**, **Gmail**, **Microsoft Outlook**, **WhatsApp Business**, **Microsoft Teams**, and **Slack**, supporting both Fernet-encrypted live HTTPS credentials and deterministic local sandbox dispatches.
+
+Voice WebSocket clients send a JSON object with a token field as the first frame. Wait for connected, then send turn, interrupt or end events. The server rechecks authorization per event and shares validation and completion with the REST endpoints. A call that requests escalation remains pending for an executive. Otherwise its notes go through the signed delivery worker. Demo receipts are simulated.
+
+The volume model uses up to 14 days of completed workspace hours aligned to IST. With less than seven days it shows a labeled synthetic baseline in demo mode and waits for data outside the demo. Staffing is a scenario using 6 minutes handling time and 80% occupancy. Risk classifiers use synthetic labels and are disabled outside demo.

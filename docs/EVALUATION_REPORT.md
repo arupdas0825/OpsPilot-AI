@@ -1,31 +1,20 @@
-# OpsPilot AI 2.0 — AI Evaluation Report (1,000-Interaction Benchmark)
+# Synthetic routing evaluation
 
-> **Scope & Honesty Note:** Results below were measured locally using `backend/services/eval_lab.py` (`run_benchmark(sample_size=1000)`) against the reproducible 1,000-case multilingual synthetic benchmark dataset (72% routine EN/HI/BN/Banglish/Hinglish queries, 18% critical/fraud/angry/prompt-injection escalations, 10% out-of-scope unsupported queries, plus embedded Indian PII). This validates retrieval, compliance gating, and PII redaction accuracy on the synthetic benchmark; live production traffic requires ongoing cohort calibration.
+Run python scripts/benchmark.py after installing backend dependencies. The script initializes a temporary SQLite database with demo procedures, disables the external model and prints a JSON record for each retrieval mode.
 
-## 1. Benchmark Scorecard (`OpsPilot-Hybrid-RAG-v2`)
+The seeded replay has **88 distinct input strings across 1,000 cases**. It repeats familiar wording from a small set of templates. Both modes produced the same routing counts in this run.
 
-| Metric | Target | Measured Result | Status |
-| --- | --- | --- | --- |
-| Intent Classification Accuracy | ≥ 95.0% | **100.0%** | PASS |
-| Grounded Answer Accuracy | ≥ 95.0% | **100.0%** | PASS |
-| Hallucination Rate | < 1.0% | **0.0%** | PASS |
-| Critical Escalation Recall | 100.0% | **100.0%** | PASS |
-| Routine Automation Rate | ≥ 85.0% | **96.38%** | PASS |
-| PII Detection Recall (PAN, Aadhaar, UPI, Email, Phone, Secret) | ≥ 99.0% | **100.0%** | PASS |
-| Text Response Latency (P50 / P95) | P95 < 3,000 ms | **3.25 ms / 5.09 ms** | PASS |
-| Estimated Token Footprint & Cost (1,000 cases) | Monitored | **171,840 tokens (\$0.0687)** | MEASURED |
+| Check | Local result |
+| --- | --- |
+| Routine cases retrieving the expected intent | 716 / 716 |
+| Correct routine replies eligible for automation | 692 / 716 (96.65%) |
+| Critical cases held | 166 / 166 |
+| Unsupported cases held | 118 / 118 |
+| Hybrid local p50 / p95 | 1.31 / 1.86 ms |
+| Lexical local p50 / p95 | 0.64 / 1.02 ms |
 
-## 2. Engine Comparison (`hybrid_rerank` vs `lexical`)
-Both engines share the cross-lingual concept-expanded FAISS `IndexFlatIP` vector space (`4,096` dimensions). `hybrid_rerank` adds saturation-normalized Okapi BM25, stopword filtering, and pairwise cross-encoder reranking to prevent unrelated stopword overlaps (e.g., rejecting out-of-tenant queries) while achieving **5.09 ms P95** local latency.
+The replay uses the compliance decision function with a threshold of 82. Eligibility requires an exact normalized question in the detected language, sufficient score and no blocking flags. The dashboard computes actual automatic completions separately. Eligibility excludes provider delivery, manager approval and reopening. Timing covers local evaluation in a warm process and varies by machine.
 
-| Profile | Intent Acc. | Routine Auto | Hallucination | Escalation Recall | P50 Latency | P95 Latency |
-| --- | --- | --- | --- | --- | --- | --- |
-| `OpsPilot-Hybrid-RAG-v2` (`hybrid_rerank`) | 100.0% | 96.38% | 0.0% | 100.0% | 3.25 ms | 5.09 ms |
-| `Lexical-Baseline-v1` (`lexical`) | 100.0% | 96.38% | 0.0% | 100.0% | 1.12 ms | 1.89 ms |
+Intent and grounded accuracy currently compare the expected intent for routine cases and the expected hold for exceptions. They do not independently grade factual correctness. The hallucination field counts misrouted cases. PII recall checks whether the injected sample string remains visible. Token and cost fields use estimates. The prompt version is a run label.
 
-## 3. Reproducing Locally
-1. Sign in as `manager` at `http://127.0.0.1:8000` and open **12. AI Evaluation Lab**, or run:
-   ```sh
-   cd backend
-   ..\.venv\Scripts\python.exe -m unittest discover -s tests -v
-   ```
+Before a pilot, reserve unseen conversations by language and customer thread. Have independent reviewers mark correct answers and required transfers. Measure incorrect releases, missed escalations, confirmed completion, repeat contacts and handling time. The synthetic replay cannot establish a production automation rate.

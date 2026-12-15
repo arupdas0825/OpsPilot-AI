@@ -6,7 +6,7 @@ from sqlalchemy import select
 from core import config
 from core.security import redact
 from models.database import (
-    CrmSyncLog,
+    Config,
     Customer,
     Order,
     Ticket,
@@ -121,18 +121,23 @@ def process_voice_turn(
         }
     )
 
+    cfg = s.get(Config, 1)
     action = "respond"
     order_payload = None
     ai_reply = ""
     lang_locale = {"en": "en-IN", "hi": "hi-IN", "bn": "bn-IN"}.get(lang, "en-IN")
 
     # Check if customer wants human transfer or expressed fraud/critical issue
-    if re.search(r"\b(human|agent|supervisor|manager|transfer|representative|fraud|scam|hacked)\b|মানুষ|ম্যানেজার|एजेंट|मैनेजर", utterance, re.I):
+    if (not cfg.auto or any(row.get("action") == "transfer" for row in transcript)
+            or (cfg.pii_strict and cleaned != utterance.strip()) or re.search(r"\b(stolen|angry|unauthorized|chargeback|human|agent|supervisor|manager|transfer|representative|fraud|scam|hacked)\b|মানুষ|ম্যানেজার|প্রতারণা|চুরি|चोरी|धोखा|एजेंट|मैनेजर", utterance, re.I)):
         action = "transfer"
         ai_reply = prompts["transfer"]
     else:
         m = re.search(r"\b(\d{5,8})\b", utterance)
-        if m:
+        if m and not config.DEMO:
+            action = "transfer"
+            ai_reply = prompts["transfer"]
+        elif m:
             code = m.group(1)
             order = s.scalar(
                 select(Order).where(Order.order_code == code, Order.tenant_id == vs.tenant_id)
@@ -163,13 +168,13 @@ def process_voice_turn(
             ai_reply = prompts["ask_order"]
             action = "request_order_id"
         else:
-            ref = retrieve(s, cleaned, lang, tenant_id=vs.tenant_id, mode="hybrid_rerank")
-            if ref and ref["score"] >= 65:
+            ref = retrieve(s, cleaned, lang, tenant_id=vs.tenant_id, mode=cfg.rag_mode)
+            if ref and ref["exact"] and not ref["conflict"] and ref["score"] >= cfg.threshold:
                 ai_reply = ref["answer"]
                 action = "sop_grounded_reply"
             else:
-                ai_reply = prompts["fallback"]
-                action = "acknowledge"
+                ai_reply = prompts["transfer"]
+                action = "transfer"
 
     transcript.append(
         {
@@ -205,20 +210,25 @@ def complete_voice_session(s, vs: VoiceSession, transfer: bool = False, target_a
     ) or "Customer: Voice call connected."
     n = notes(transcript_text)
     ts = now()
+    turns = [row["action"] for row in vs.transcript or [] if "action" in row]
+    transfer = bool(transfer or "transfer" in turns or not turns
+                    or turns[-1] not in ("verified_order_reply", "sop_grounded_reply")
+                    or n["sentiment"] == "Angry")
+    cfg = s.get(Config, 1)
     vs.status = "transferred" if transfer else "completed"
     vs.ended_at = ts
-    vs.duration_sec = max(5, ts - (vs.created or ts))
+    vs.duration_sec = max(1, ts - (vs.created or ts))
     if transfer:
         vs.transferred_to = target_agent
 
     ticket = Ticket(
         tenant_id=vs.tenant_id,
-        external=f"voice-{vs.id}-{vs.caller_ref}",
+        external=f"voice-{vs.id}-{secrets.token_hex(8)}",
         channel="Call",
         text=transcript_text,
         created=vs.created or ts,
-        due=(vs.created or ts) + 900,
-        status="Escalated" if transfer else "Resolved",
+        due=(vs.created or ts) + cfg.minutes * 60,
+        status="Escalated" if transfer else "Queued",
         owner=target_agent,
         order_code=vs.verified_order or None,
         reply=(
@@ -227,9 +237,9 @@ def complete_voice_session(s, vs: VoiceSession, transfer: bool = False, target_a
             + f"\nVerified Order: {vs.verified_order or 'None'}"
             + f"\nSentiment: {n['sentiment']}"
         ),
-        closed=None if transfer else ts,
-        receipt=None if transfer else f"voice-crm-{vs.id}",
-        automatic=not transfer,
+        closed=None,
+        receipt=None,
+        automatic=False,
         decision={
             **n,
             "language": vs.language,
@@ -237,13 +247,13 @@ def complete_voice_session(s, vs: VoiceSession, transfer: bool = False, target_a
             "intent": "Voice order assistance" if vs.verified_order else "Voice inquiry",
             "citation": None,
             "flags": ["Transferred to human"] if transfer else [],
-            "disposition": "Transferred to human" if transfer else "Post-call CRM synced",
-            "threshold": 82,
+            "disposition": "Transferred to human" if transfer else "Post-call notes",
+            "threshold": cfg.threshold,
         },
         agent_trace=[
             {"agent": "SupervisorAgent", "tool": "voice_call_orchestration", "summary": f"Session #{vs.id}, lang={vs.language}", "ts": ts},
             {"agent": "VoiceAgent", "tool": "realtime_turn_loop", "summary": f"{len(vs.transcript or [])} turns, barge_ins={vs.barge_in_count}", "ts": ts},
-            {"agent": "CRMAgent", "tool": "post_call_crm_sync", "summary": f"Synced order={vs.verified_order or 'N/A'}", "ts": ts},
+            {"agent": "CRMAgent", "tool": "post_call_crm_sync", "summary": f"Prepared notes for order={vs.verified_order or 'N/A'}", "ts": ts},
         ],
     )
     s.add(ticket)
@@ -254,31 +264,11 @@ def complete_voice_session(s, vs: VoiceSession, transfer: bool = False, target_a
     record_qa_review(s, vs.tenant_id, ticket.id, vs.id, "VoiceAgent", qa)
 
     vs.ticket_id = ticket.id
-    vs.crm_synced = True
-    sync = CrmSyncLog(
-        tenant_id=vs.tenant_id,
-        provider="Zendesk",
-        direction="outbound",
-        ticket_id=ticket.id,
-        external_id=ticket.external,
-        status_code=200,
-        ok=True,
-        payload={
-            "event": "post_call_update",
-            "caller_ref": vs.caller_ref,
-            "verified_order": vs.verified_order,
-            "duration_sec": vs.duration_sec,
-            "transferred": transfer,
-            "summary": n["summary"],
-        },
-        response={"synced": True, "ticket_id": ticket.id, "receipt": ticket.receipt or "pending-human"},
-        created=ts,
-    )
-    s.add(sync)
+    vs.crm_synced = False
     audit(
         s,
         "voice_agent",
-        "voice transferred" if transfer else "voice post-call crm synced",
+        "voice transferred" if transfer else "voice notes queued",
         tenant_id=vs.tenant_id,
         session=vs.id,
         ticket=ticket.id,
@@ -289,7 +279,7 @@ def complete_voice_session(s, vs: VoiceSession, transfer: bool = False, target_a
         "status": vs.status,
         "ticket_id": ticket.id,
         "qa_score": qa["overall_score"],
-        "crm_synced": True,
+        "crm_synced": False,
     }
 
 

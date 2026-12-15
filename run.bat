@@ -15,11 +15,15 @@ docker compose port opspilot 8000
 for /f "tokens=2 delims==" %%P in ('findstr /b PORT= .env') do start "" "http://127.0.0.1:%%P/"
 exit /b 0
 :native
-if not exist frontend\dist\index.html (
- echo Build the frontend first with npm ci and npm run build inside frontend.
+pushd frontend
+call npm ci --no-audit --no-fund && call npm run build
+if errorlevel 1 (
+ popd
+ echo Frontend build failed. Install Node.js 24 and retry.
  pause
  exit /b 1
 )
+popd
 if not exist .venv\Scripts\python.exe (
  py -3.12 -m venv .venv 2>nul || python -m venv .venv
 )

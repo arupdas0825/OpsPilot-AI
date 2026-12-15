@@ -72,7 +72,7 @@ def init():
                         languages=langs,
                     )
                 )
-            elif name in ("manager", "executive") and not hmac.compare_digest(
+            elif not hmac.compare_digest(
                 password(pw, user.password.split(":")[0]), user.password
             ):
                 from sqlalchemy import delete
@@ -242,7 +242,7 @@ async def lifespan(app):
 
 app = FastAPI(
     title="OpsPilot AI — Enterprise CX Automation Platform",
-    version="2.0.0",
+    version="2.0.1",
     lifespan=lifespan,
     docs_url="/docs" if config.DEMO else None,
     redoc_url=None,

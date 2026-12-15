@@ -1,4 +1,5 @@
 import hmac
+import secrets
 import json
 import time
 from contextlib import contextmanager
@@ -309,6 +310,9 @@ def db(write=False):
     with Session(engine, expire_on_commit=False) as s:
         if write and IS_SQLITE:
             s.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        elif write:
+            # Serialize state transitions and the shared audit head across PostgreSQL workers.
+            s.execute(text("SELECT pg_advisory_xact_lock(73190615)"))
         yield s
         s.commit()
 
@@ -322,6 +326,7 @@ def seal(prev, ts, actor, action, detail):
 
 
 def audit(s, actor, action, tenant_id=1, **detail):
+    detail = {**detail, "_tenant": tenant_id}
     prev = s.scalar(select(Audit.seal).order_by(Audit.id.desc()).limit(1)) or "genesis"
     ts = now()
     row = Audit(
@@ -338,12 +343,13 @@ def audit(s, actor, action, tenant_id=1, **detail):
     return row
 
 
-def export_audit_checkpoint(s) -> str:
-    """Write immutable append-only JSONL checkpoint to AUDIT_ARCHIVE_DIR."""
-    rows = [asdict(x) for x in s.scalars(select(Audit).order_by(Audit.id))]
-    target = AUDIT_ARCHIVE_DIR / "audit_chain.jsonl"
+def export_audit_checkpoint(s, tenant_id=1) -> str:
+    """Write a new tenant snapshot without replacing previous exports."""
+    rows = [asdict(x) for x in s.scalars(select(Audit).where(Audit.tenant_id == tenant_id).order_by(Audit.id))]
+    target = AUDIT_ARCHIVE_DIR / f"audit-{tenant_id}-{now()}-{secrets.token_hex(6)}.jsonl"
     content = "\n".join(json.dumps(r, sort_keys=True) for r in rows) + ("\n" if rows else "")
-    target.write_text(content, encoding="utf-8")
+    with target.open("x", encoding="utf-8") as stream:
+        stream.write(content)
     return str(target)
 
 
@@ -352,6 +358,7 @@ def integrity(s):
     for row in s.scalars(select(Audit).order_by(Audit.id)):
         if (
             row.prev != prev
+            or row.detail.get("_tenant", row.tenant_id) != row.tenant_id
             or seal(prev, row.ts, row.actor, row.action, row.detail) != row.seal
         ):
             return False
@@ -411,3 +418,19 @@ def schema():
                 c.exec_driver_sql(
                     f"CREATE TRIGGER IF NOT EXISTS prevent_{op} BEFORE {op} ON audit BEGIN SELECT RAISE(ABORT,'append only'); END"
                 )
+
+    else:
+        with engine.begin() as c:
+            c.exec_driver_sql("""
+                CREATE OR REPLACE FUNCTION opspilot_audit_guard() RETURNS trigger
+                LANGUAGE plpgsql AS $$
+                BEGIN
+                    RAISE EXCEPTION 'append only' USING ERRCODE = '23000';
+                END;
+                $$;
+            """)
+            c.exec_driver_sql("DROP TRIGGER IF EXISTS audit_guard ON audit")
+            c.exec_driver_sql("""
+                CREATE TRIGGER audit_guard BEFORE UPDATE OR DELETE OR TRUNCATE ON audit
+                FOR EACH STATEMENT EXECUTE FUNCTION opspilot_audit_guard()
+            """)

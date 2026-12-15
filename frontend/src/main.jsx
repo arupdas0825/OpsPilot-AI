@@ -51,7 +51,7 @@ import { CommandCenterPage, VoiceStudioPage } from "./pages/VoiceAndAgents";
 import "./styles.css";
 
 const PAGES = [
-  { id: 0, title: "Executive Overview", group: "Operations", icon: Layers3, desc: "Unified CX KPIs, SLA health, and Startek pilot overview." },
+  { id: 0, title: "Executive Overview", group: "Operations", icon: Layers3, desc: "Queue performance and case review · Kolkata time (IST)" },
   { id: 1, title: "Live AI Command Center", group: "Operations", icon: Cpu, desc: "10-agent orchestration graph and live execution traces." },
   { id: 2, title: "AI Voice Calling Studio", group: "Channels", icon: PhoneCall, desc: "Real-time Bengali/Hindi/English voice agent with order lookup & barge-in." },
   { id: 3, title: "Omnichannel Inbox", group: "Channels", icon: Inbox, desc: "Chat, Email, WhatsApp, Call, and Ticket conversations." },
@@ -61,7 +61,7 @@ const PAGES = [
   { id: 7, title: "Quality Assurance", group: "Intelligence", icon: Award, desc: "5-dimension automated QA scoring and supervisor calibration." },
   { id: 8, title: "AI Training Simulator", group: "Intelligence", icon: GraduationCap, desc: "9 roleplay customer personas with live patience & coaching scorecard." },
   { id: 9, title: "Predictive Analytics", group: "Intelligence", icon: TrendingUp, desc: "Scikit-learn volume forecast, SLA breach & repeat complaint ML." },
-  { id: 10, title: "Workforce Management", group: "Enterprise", icon: Users, desc: "Shift tracking, multilingual skill matrix, and Erlang-C staffing." },
+  { id: 10, title: "Workforce Management", group: "Enterprise", icon: Users, desc: "Shift tracking, multilingual skill matrix, and staffing estimates." },
   { id: 11, title: "AI Evaluation Lab", group: "Enterprise", icon: FlaskConical, desc: "1,000-interaction benchmark, A/B model comparison & failure analysis." },
   { id: 12, title: "Integration Marketplace", group: "Enterprise", icon: PlugZap, desc: "Zendesk, Freshdesk, Salesforce, Gmail, Outlook, WhatsApp, Teams & Slack." },
   { id: 13, title: "Cost & ROI Analytics", group: "Enterprise", icon: Calculator, desc: "Operational savings, API/infra TCO, and 12-month ROI modeling." },
@@ -243,19 +243,37 @@ function App() {
 
   const manage = auth?.role === "manager" && !viewExec;
 
-  function reset() {
-    setAuth(null);
+  const [start, setStart] = useState(0);
+  const reviewOnly = page === 5;
+  const scope = JSON.stringify([auth?.token, tenantId, viewExec, start, reviewOnly]);
+  const activeScope = useRef(scope);
+  activeScope.current = scope;
+
+  function clearWorkspace() {
+    setStart(0);
+    latest.current++;
     setWork(null);
+    setChosen(null);
     setMetrics(null);
+    setModal(false);
+    setMsg("");
+    setMenu(false);
+  }
+
+  function reset() {
+    clearWorkspace();
+    setTenants([]);
+    setTenantId(1);
+    setAuth(null);
     setPage(0);
     setViewExec(false);
-    setModal(false);
-    setChosen(null);
-    latest.current++;
   }
 
   async function api(path, method = "GET", body, blob = false) {
     try {
+      if (body && ["/tickets", "/rag/query", "/voice/sessions"].includes(path)) {
+        body = { ...body, tenant_id: tenantId };
+      }
       const form = body instanceof FormData;
       const sep = path.includes("?") ? "&" : "?";
       const url = path.startsWith("/login") || path.startsWith("/health") || path.startsWith("/auth/oidc") || path.startsWith("/tenants") || path.startsWith("/roi")
@@ -270,14 +288,14 @@ function App() {
         body: method === "GET" ? undefined : form ? body : JSON.stringify(body),
       });
       if (!res.ok) {
-        if (res.status === 401 && auth) reset();
+        if (res.status === 401 && auth && scope === activeScope.current) reset();
         let detail = "Request failed";
         try {
           detail = (await res.json()).detail || detail;
         } catch {}
         throw Error(detail);
       }
-      return blob ? await res.blob() : await res.json();
+      return blob === "text" ? await res.text() : blob ? await res.blob() : await res.json();
     } catch (e) {
       toast(e.message);
       throw e;
@@ -285,22 +303,24 @@ function App() {
   }
 
   async function refresh() {
-    let id = ++latest.current;
+    if (scope !== activeScope.current) return;
+    const id = ++latest.current;
     try {
       const [w, m, tList] = await Promise.all([
-        api("/workspace?executive=" + viewExec),
+        api("/workspace?executive=" + viewExec + "&offset=" + start + "&review_only=" + reviewOnly),
         manage ? api("/metrics") : null,
         api("/tenants"),
       ]);
-      if (id !== latest.current) return;
+      if (id !== latest.current || scope !== activeScope.current) return;
       offset.current = w.now - Math.floor(Date.now() / 1000);
       setTs(w.now);
       setOnline(true);
+      if (start && start >= w.count) { setStart(0); return; }
       setWork(w);
       setMetrics(m);
       setTenants(tList || []);
     } catch {
-      setOnline(false);
+      if (id === latest.current && scope === activeScope.current) setOnline(false);
     }
   }
 
@@ -320,7 +340,7 @@ function App() {
     refresh();
     const i = setInterval(refresh, 6000);
     return () => clearInterval(i);
-  }, [auth, viewExec, tenantId]);
+  }, [auth, viewExec, tenantId, start, reviewOnly]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
@@ -336,18 +356,18 @@ function App() {
   const notice = msg && <div role="status" className="toast">{msg}</div>;
 
   if (!auth) return (<><Login api={api} sign={setAuth} demo={demo} />{notice}</>);
-  if (!work) return (<div className="p-10"><p>Loading OpsPilot AI 2.0…</p>{notice}</div>);
+  if (!work) return (<div className="p-10"><p>Loading workspace…</p><button onClick={refresh}>Retry</button> <button onClick={reset}>Back to login</button>{notice}</div>);
 
   const cfg = work.settings;
-  const reviewCount = work.tickets.filter((x) => ["Approval", "Escalated", "Reconcile"].includes(x.status)).length;
+  const reviewCount = work.review_count;
   const allowedPages = PAGES.filter((p) => {
     if (manage) return true;
-    if (auth.role === "supervisor") return [0, 2, 3, 4, 5, 7, 8, 10, 13].includes(p.id);
-    if (auth.role === "auditor") return [0, 14].includes(p.id);
+    if (auth.role === "supervisor") return [2, 3, 4, 5, 7, 8, 10, 13].includes(p.id);
+    if (auth.role === "auditor") return [14].includes(p.id);
     return [2, 3, 4, 5, 8, 13].includes(p.id);
   });
 
-  const activePageMeta = PAGES.find((p) => p.id === page) || allowedPages[0];
+  const activePageMeta = allowedPages.find((p) => p.id === page) || allowedPages.find((p) => p.id === 4) || allowedPages[0];
   const groups = ["Operations", "Channels", "Intelligence", "Enterprise"];
 
   function renderPage() {
@@ -359,25 +379,25 @@ function App() {
             metrics={metrics}
             ts={ts}
             onNavigate={setPage}
-            onNewInteraction={() => setModal(true)}
+            openTicket={(id) => { setChosen(id); setPage(5); }}
           />
         );
       case 1:
-        return <CommandCenterPage api={api} toast={toast} onNavigate={setPage} />;
+        return <CommandCenterPage demo={cfg.demo} api={api} toast={toast} onNavigate={setPage} />;
       case 2:
-        return <VoiceStudioPage api={api} auth={auth} toast={toast} />;
+        return <VoiceStudioPage tenantId={tenantId} enabled={cfg.voice_enabled} api={api} auth={auth} toast={toast} />;
       case 3:
-        return <TicketWorkspacePage work={work} ts={ts} chosen={chosen} choose={setChosen} act={act} mode="inbox" />;
+        return <TicketWorkspacePage readOnly={auth.role === "supervisor"} work={work} ts={ts} chosen={chosen} choose={setChosen} act={act} mode="inbox" />;
       case 4:
-        return <TicketWorkspacePage work={work} ts={ts} chosen={chosen} choose={setChosen} act={act} mode="queue" />;
+        return <TicketWorkspacePage readOnly={auth.role === "supervisor"} work={work} ts={ts} chosen={chosen} choose={setChosen} act={act} mode="queue" />;
       case 5:
-        return <TicketWorkspacePage work={work} ts={ts} chosen={chosen} choose={setChosen} act={act} mode="escalations" />;
+        return <TicketWorkspacePage readOnly={auth.role === "supervisor"} work={work} ts={ts} chosen={chosen} choose={setChosen} act={act} mode="escalations" />;
       case 6:
         return <KnowledgeIntelligencePage api={api} toast={toast} />;
       case 7:
         return <QualityAssurancePage api={api} toast={toast} />;
       case 8:
-        return <TrainingSimulatorPage api={api} toast={toast} />;
+        return <TrainingSimulatorPage canReview={manage || auth.role === "supervisor"} api={api} toast={toast} />;
       case 9:
         return <PredictiveAnalyticsPage api={api} />;
       case 10:
@@ -389,7 +409,7 @@ function App() {
       case 13:
         return <RoiCalculatorPage api={api} />;
       default:
-        return <SecurityCompliancePage api={api} work={work} toast={toast} refresh={refresh} metrics={metrics} ts={ts} />;
+        return <SecurityCompliancePage manage={manage} api={api} work={work} toast={toast} refresh={refresh} metrics={metrics} ts={ts} />;
     }
   }
 
@@ -400,7 +420,7 @@ function App() {
         <Brand />
         <div className="site">
           <b>{tenants.find((t) => t.id === tenantId)?.name || "Startek Kolkata · Sector V"}</b>
-          <p>Multi-Tenant Isolated Workspace</p>
+          <p>{cfg.demo ? "Synthetic demo workspace" : "Operations workspace"}</p>
         </div>
         {groups.map((grp) => {
           const items = allowedPages.filter((p) => p.group === grp);
@@ -413,8 +433,10 @@ function App() {
                 return (
                   <button
                     key={p.id}
+                    aria-current={activePageMeta.id === p.id ? "page" : undefined}
                     className={"nav " + (activePageMeta.id === p.id ? "here" : "")}
                     onClick={() => {
+                      setStart(0);
                       setPage(p.id);
                       setMenu(false);
                     }}
@@ -430,7 +452,7 @@ function App() {
         })}
 
         <div className="mt-auto">
-          <div className="shift">
+          {auth.role !== "auditor" && <div className="shift">
             <b>
               <Headphones />
               {work.shift ? "On shift · " + stamp(work.shift) : "Off shift"}
@@ -438,7 +460,7 @@ function App() {
             <button onClick={() => api("/shift", "POST").then(refresh).catch(() => {})}>
               {work.shift ? "End" : "Start"} shift
             </button>
-          </div>
+          </div>}
           <div className="line">
             <span className="flex items-center gap-2">
               <span className="avatar">{auth.name[0].toUpperCase()}</span>
@@ -456,7 +478,7 @@ function App() {
 
       <main>
         <header>
-          <button className="icon burger" onClick={() => setMenu(true)}><Menu /></button>
+          <button aria-label="Open navigation" className="icon burger" onClick={() => setMenu(true)}><Menu /></button>
           <span className={"live " + (!online ? "offline" : "")}>
             <i />
             {!online ? "OFFLINE" : cfg.auto ? "AUTOPILOT ACTIVE" : "CO-PILOT APPROVAL"}
@@ -465,12 +487,12 @@ function App() {
           {manage && metrics && (
             <span className="saved">
               <Activity />
-              Est. AHT saved <b>{metrics.auto ? Math.max(0, 300 - metrics.auto_aht) : 0}s</b>
+              Auto resolution <b>{metrics.auto ? metrics.auto_aht + "s" : "—"}</b>
             </span>
           )}
           <div className="ml-auto flex items-center gap-2">
             {tenants.length > 1 && (
-              <select aria-label="Tenant switcher" value={tenantId} onChange={(e) => setTenantId(+e.target.value)}>
+              <select aria-label="Tenant switcher" value={tenantId} onChange={(e) => { clearWorkspace(); setTenantId(+e.target.value); }}>
                 {tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
             )}
@@ -483,6 +505,7 @@ function App() {
                 value={viewExec ? "exec" : "manager"}
                 onChange={(e) => {
                   const isExec = e.target.value === "exec";
+                  clearWorkspace();
                   setViewExec(isExec);
                   setPage(isExec ? 4 : 0);
                 }}
@@ -506,7 +529,14 @@ function App() {
               </button>
             )}
           </div>
-          {renderPage()}
+          {[3,4,5].includes(activePageMeta.id) && work.count > work.limit && (
+            <div className="line mb-3">
+              <button disabled={!start} onClick={() => setStart(Math.max(0,start-work.limit))}>Previous</button>
+              <span>{work.offset+1}–{Math.min(work.count,work.offset+work.limit)} of {work.count} · Filters apply to this page</span>
+              <button disabled={start+work.limit >= work.count} onClick={() => setStart(start+work.limit)}>Next</button>
+            </div>
+          )}
+          <React.Fragment key={activePageMeta.id}>{renderPage()}</React.Fragment>
         </div>
       </main>
 
@@ -515,6 +545,9 @@ function App() {
           close={() => setModal(false)}
           send={async (body) => {
             const t = await api("/tickets", "POST", body);
+            if (scope !== activeScope.current) return;
+            setStart(0);
+            setPage(4);
             setChosen(t.id);
             toast("Interaction " + t.status.toLowerCase());
             await refresh();

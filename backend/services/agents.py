@@ -4,6 +4,7 @@ from typing import Callable, TypedDict
 
 from sqlalchemy import select
 
+from core import config
 from core.security import analyze_pii
 from models.database import Config, Customer, Order, Ticket, audit
 from rag.index import retrieve
@@ -165,7 +166,7 @@ def knowledge_agent_node(state: AgentState) -> AgentState:
     # Lookup order code if mentioned (e.g. #45678 or order 45678)
     order_ctx = None
     m = re.search(r"\b(\d{5,8})\b", t.text)
-    if m:
+    if m and config.DEMO:
         code = m.group(1)
         order = s.scalar(
             select(Order).where(Order.order_code == code, Order.tenant_id == tenant_id)
@@ -202,10 +203,12 @@ def compliance_agent_node(state: AgentState) -> AgentState:
     cfg = state["cfg"]
     ref = state.get("citation")
 
-    pii = analyze_pii(t.text)
+    pii = state.get("pii_report") or analyze_pii(t.text)
     state["pii_report"] = pii
 
     flags = []
+    if cfg.pii_strict and pii["count"]:
+        flags.append("Sensitive identifiers masked")
     if re.search(
         r"fraud|chargeback|hacked|stolen|police|lawyer|scam|unauthorized|emergency|threat|জালিয়াতি|প্রতারণা|धोखा|चोरी",
         t.text,
@@ -234,7 +237,7 @@ def compliance_agent_node(state: AgentState) -> AgentState:
     urgent = bool(re.search(r"urgent|asap|জরুরি|तुरंत", t.text, re.I))
     priority = (
         "Critical"
-        if flags and flags[0] in ("Sensitive incident", "Customer frustration")
+        if {"Sensitive incident", "Customer frustration"}.intersection(flags)
         else "High"
         if urgent
         else "Normal"
@@ -403,13 +406,14 @@ def build_agent_graph() -> StateGraph:
 AGENT_GRAPH = build_agent_graph()
 
 
-def run_multi_agent_pipeline(s, t: Ticket, n: dict, tenant_id: int = 1) -> AgentState:
+def run_multi_agent_pipeline(s, t: Ticket, n: dict, tenant_id: int = 1, pii_report=None) -> AgentState:
     cfg = s.get(Config, 1)
     return AGENT_GRAPH.invoke(
         {
             "session": s,
             "ticket": t,
             "notes": n,
+            "pii_report": pii_report,
             "cfg": cfg,
             "tenant_id": tenant_id,
         }
