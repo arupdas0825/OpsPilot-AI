@@ -1,0 +1,584 @@
+.op-landing {
+  --glow: #b4ecdd;
+  background: var(--surface);
+  color: var(--ink);
+  min-height: 100dvh;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.dark .op-landing {
+  --glow: #105347;
+}
+.op-wrap {
+  width: min(1180px, 90%);
+  margin: auto;
+}
+.op-top,
+.op-landing footer,
+.op-logo,
+.op-landing a,
+.op-lab-heading,
+.op-agent,
+.op-route,
+.op-kicker,
+.op-actions,
+.op-footnote {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.op-top {
+  min-height: 80px;
+  gap: 22px;
+}
+.op-logo {
+  color: var(--ink);
+  font-weight: 750;
+  font-size: 23px;
+  letter-spacing: -1px;
+  margin-right: auto;
+}
+.op-logo span {
+  color: var(--accent);
+  margin-left: -6px;
+}
+.op-logo img {
+  flex: none;
+}
+.op-landing a {
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 15px;
+  text-decoration: none;
+  gap: 7px;
+}
+.op-landing a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 5px;
+}
+.op-landing button {
+  font-size: 15px;
+  border-radius: 10px;
+  min-height: 42px;
+}
+.op-top .icon {
+  border: 0;
+  box-shadow: none;
+}
+.op-top .op-code {
+  margin-right: 6px;
+}
+.op-hero {
+  position: relative;
+  background:
+    radial-gradient(ellipse at 85% 55%, var(--glow), transparent 53%),
+    linear-gradient(116deg, var(--surface), var(--sub));
+  border-block: 1px solid var(--border);
+  isolation: isolate;
+}
+.op-hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  opacity: 0.22;
+  background-image: radial-gradient(var(--accent) 0.8px, transparent 0.8px);
+  background-size: 18px 18px;
+  mask-image: linear-gradient(95deg, transparent 32%, black);
+}
+.op-grid {
+  display: grid;
+  grid-template-columns: 1.08fr minmax(430px, 1fr);
+  align-items: center;
+  gap: 6%;
+  padding-block: clamp(56px, 6vw, 96px);
+}
+.op-lead,
+.op-lab {
+  min-width: 0;
+}
+.op-kicker {
+  color: var(--accent);
+  text-transform: uppercase;
+  font-weight: 750;
+  letter-spacing: 0.14em;
+  font-size: 12px;
+}
+.op-kicker svg {
+  width: 19px;
+  height: 19px;
+}
+.op-lead h1 {
+  font-size: clamp(42px, 4.9vw, 68px);
+  font-weight: 730;
+  line-height: 1.06;
+  letter-spacing: -0.065em;
+  margin: 23px 0;
+}
+.op-lead h1 span {
+  color: var(--accent);
+}
+.op-lead p {
+  font-size: clamp(17px, 1.4vw, 19px);
+  line-height: 1.65;
+  max-width: 495px;
+}
+.op-actions {
+  margin-top: 32px;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.op-actions a,
+.op-actions button {
+  border: 1px solid var(--border);
+  padding: 12px 19px;
+  background: var(--surface);
+  border-radius: 10px;
+  min-height: 50px;
+}
+.op-actions .op-cta,
+.op-actions .primary {
+  background: var(--brand);
+  color: white;
+  border-color: var(--brand);
+  box-shadow: 0 6px 15px #00736221;
+}
+.op-actions .op-cta:hover {
+  color: white;
+  background: #065c52;
+}
+.op-footnote,
+.op-offline {
+  color: var(--muted);
+  font-size: 14px;
+  gap: 6px;
+  margin-top: 21px;
+}
+.op-footnote svg {
+  color: var(--accent);
+  margin-left: 10px;
+}
+.op-footnote svg:first-child {
+  margin-left: 0;
+}
+.op-lab {
+  scroll-margin: 24px;
+  background: var(--surface);
+  border-radius: 22px;
+  border: 1px solid var(--border);
+  box-shadow:
+    0 28px 58px -26px #13463852,
+    0 0 0 8px #ffffff44;
+  overflow: hidden;
+}
+.op-lab-heading {
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  padding: 17px 25px;
+  border-bottom: 1px solid var(--border);
+  font-size: 18px;
+}
+.op-lab-heading svg {
+  color: var(--accent);
+  width: 22px;
+  height: 22px;
+}
+.op-lab-heading span {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+}
+.op-lab-body {
+  padding: 20px 25px;
+}
+.op-examples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.op-examples button {
+  font-size: 14px;
+  min-height: 36px;
+  padding: 6px 13px;
+  border-radius: 30px;
+  box-shadow: none;
+}
+.op-examples button[aria-pressed="true"],
+.op-tour-buttons button[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.op-conversation {
+  margin: 24px 0 16px;
+  overflow-wrap: anywhere;
+}
+.op-customer {
+  margin-left: auto;
+  width: fit-content;
+  max-width: 92%;
+  padding: 11px 16px;
+  border-radius: 16px 16px 3px 16px;
+  background: #173849;
+  color: white;
+}
+.op-agent {
+  margin: 18px 0 6px;
+  font-size: 15px;
+  gap: 8px;
+}
+.op-agent i {
+  display: grid;
+  place-items: center;
+  background: var(--soft);
+  color: var(--accent);
+  padding: 6px;
+  border-radius: 8px;
+}
+.op-conversation p {
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--ink);
+  min-height: 4.65em;
+}
+.op-route {
+  gap: 6px;
+  margin: 14px 0 20px;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 650;
+}
+.op-route span {
+  font-weight: 500;
+  margin-left: auto;
+  color: var(--muted);
+}
+.op-review {
+  color: #a25408;
+}
+.dark .op-review {
+  color: #ffc277;
+}
+.op-lab form {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  padding: 5px;
+  background: var(--sub);
+}
+.op-lab form:focus-within,
+.search:focus-within {
+  outline: 2px solid var(--accent);
+}
+.op-lab form input {
+  outline: none;
+  background: transparent;
+  font-size: 16px;
+  border: 0;
+  flex: 1;
+}
+.op-lab form button {
+  min-height: 38px;
+  padding: 6px 16px;
+}
+.op-lab-body small {
+  display: block;
+  font-size: 13px;
+  letter-spacing: 0;
+  font-weight: 400;
+  margin-top: 10px;
+}
+.op-tour {
+  padding-block: 72px;
+  scroll-margin-top: 0;
+}
+.op-tour h2 {
+  font-size: clamp(33px, 3.7vw, 50px);
+  line-height: 1.1;
+  letter-spacing: -0.05em;
+  margin: 13px 0 36px;
+}
+.op-tour-grid {
+  display: grid;
+  grid-template-columns: 32% minmax(0, 1fr);
+  align-items: center;
+  gap: 6%;
+}
+.op-tour-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+.op-tour-buttons button {
+  text-align: left;
+  padding: 12px;
+  justify-content: flex-start;
+}
+.op-tour-grid h3 {
+  font-size: 26px;
+  line-height: 1.2;
+  margin: 24px 0 12px;
+}
+.op-tour-grid p,
+.op-dialog p {
+  font-size: 16px;
+  line-height: 1.6;
+}
+.op-enlarge {
+  margin-top: 16px;
+}
+.op-shot {
+  display: block;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  box-shadow: 0 18px 36px #102d3b16;
+  cursor: zoom-in;
+}
+.op-shot img,
+.op-dialog img {
+  max-width: 100%;
+  height: auto;
+}
+.op-landing footer {
+  border-top: 1px solid var(--border);
+  padding-block: 26px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.op-landing footer .op-logo {
+  margin: 0;
+}
+.op-landing footer p {
+  font-size: 14px;
+}
+.op-dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(440px, 94vw);
+  max-height: 93dvh;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 20px 70px #06162644;
+}
+.op-dialog::backdrop {
+  background: #0a213277;
+  backdrop-filter: blur(6px);
+}
+body:has(dialog[open]) {
+  overflow: hidden;
+}
+.op-dialog-body {
+  padding: 28px;
+  position: relative;
+}
+.op-dialog-body .op-close {
+  position: absolute;
+  right: 15px;
+  top: 16px;
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+}
+.op-dialog h2 {
+  margin: 24px 0 12px;
+  font-size: 23px;
+}
+.op-role {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  gap: 14px;
+  text-align: left;
+  margin-top: 10px;
+  padding: 12px;
+}
+.op-role svg {
+  width: 21px;
+  height: 21px;
+  color: var(--accent);
+}
+.op-role small {
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.op-text {
+  display: flex;
+  border: none;
+  box-shadow: none;
+  margin: 10px auto 0;
+  color: var(--accent);
+}
+.op-dialog label {
+  font-size: 14px;
+}
+.op-dialog input {
+  font-size: 16px;
+  padding: 11px;
+}
+.op-dialog .op-error {
+  color: var(--ink);
+  border-left: 3px solid #e26542;
+  padding-left: 10px;
+  margin-top: 14px;
+}
+.op-password {
+  display: block;
+  position: relative;
+}
+.op-password input {
+  padding-right: 50px;
+}
+.op-password button {
+  position: absolute;
+  right: 3px;
+  top: 2px;
+  border: none;
+  box-shadow: none;
+}
+.op-dialog.wide {
+  width: min(1470px, 96vw);
+}
+.op-dialog.wide h2 {
+  margin: 0 0 14px;
+}
+.op-dialog.wide img {
+  min-width: 970px;
+}
+.op-dialog.wide .op-dialog-body {
+  overflow: auto;
+}
+@media (max-width: 1010px) {
+  .op-grid {
+    grid-template-columns: 1fr;
+    gap: 42px;
+    max-width: 670px;
+  }
+  .op-lead {
+    text-align: center;
+  }
+  .op-lead h1 {
+    font-size: clamp(38px, 8vw, 64px);
+  }
+  .op-lead p {
+    margin: auto;
+  }
+  .op-lead .op-kicker,
+  .op-actions,
+  .op-footnote {
+    justify-content: center;
+  }
+  .op-top > a:not(.op-code) {
+    display: none;
+  }
+  .op-tour-grid {
+    grid-template-columns: 1fr;
+    gap: 26px;
+  }
+  .op-tour-buttons {
+    display: flex;
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 630px) {
+  .op-top {
+    gap: 6px;
+    min-height: 66px;
+  }
+  .op-top:has(button:not(.icon)) .op-code {
+    display: none;
+  }
+  .op-logo {
+    font-size: 20px;
+  }
+  .op-logo img {
+    width: 30px;
+  }
+  .op-grid {
+    padding: 40px 0 34px;
+    gap: 34px;
+  }
+  .op-actions {
+    margin-top: 22px;
+    gap: 8px;
+  }
+  .op-actions a,
+  .op-actions button {
+    padding: 9px 13px;
+    font-size: 14px;
+    min-height: 45px;
+  }
+  .op-lab-heading {
+    font-size: 16px;
+    padding: 15px;
+  }
+  .op-lab-body,
+  .op-dialog-body {
+    padding: 16px;
+  }
+  .op-lab-heading span,
+  .op-lab-body small {
+    font-size: 12px;
+  }
+  .op-examples {
+    gap: 5px;
+  }
+  .op-examples button {
+    font-size: 13px;
+    padding: 5px 9px;
+  }
+  .op-tour {
+    padding-block: 44px;
+  }
+  .op-tour-buttons {
+    display: grid;
+  }
+  .op-tour-buttons button {
+    font-size: 14px;
+  }
+  .op-dialog-body .op-close {
+    top: 10px;
+    right: 10px;
+  }
+  .op-landing footer {
+    display: grid;
+    gap: 14px;
+  }
+  .op-dialog.wide .op-dialog-body {
+    padding-top: 58px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+  .op-dialog[open],
+  .op-conversation {
+    animation: op-enter 0.19s ease-out;
+  }
+  @keyframes op-enter {
+    from {
+      transform: translateY(6px);
+      opacity: 0;
+    }
+    to {
+      transform: none;
+      opacity: 1;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

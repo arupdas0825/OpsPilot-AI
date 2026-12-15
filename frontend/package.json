@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "vite build",
+    "build:tour": "vite build --mode tour --outDir dist-tour",
     "dev": "vite"
   },
   "dependencies": {

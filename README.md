@@ -2,11 +2,17 @@
 
 An independent multilingual customer support prototype for a Kolkata operations team. It combines a React dashboard with FastAPI, SQLAlchemy, BM25, FAISS and scikit-learn. The local demo uses fictional policies and orders. No Startek systems or real customer records are included.
 
-![Manager overview with SLA timers and review queue](docs/overview.png)
+![Manager overview with SLA timers and review queue](frontend/public/tour/overview.webp)
+
+## Public product tour
+
+[Try the interactive tour](https://opspilot-arup-demo.curlybeacon16.chatgpt.site). Pick English, বাংলা or हिन्दी, then try Escalation. The sampler compares normalized questions against fictional approved FAQs in the browser. Unmatched questions demonstrate human review. The four workspace views are screenshots from the local demo.
+
+To host the isolated tour, run `cd frontend && npm ci && npm run build:tour` and serve only `frontend/dist-tour` at the web root. The tour has no backend or sign-in. Use the full app below for authenticated tasks.
 
 ## Run locally
 
-Use a fresh checkout. The first run downloads packages. Open http://127.0.0.1:8000 and choose **Manager demo**. Keep the demo on localhost.
+Use a fresh checkout. The first run downloads packages. Open http://127.0.0.1:8000 and choose **Open demo workspace → Manager demo**. Keep the demo on localhost.
 
 | Environment | Start | Stop |
 | --- | --- | --- |
@@ -16,6 +22,8 @@ Use a fresh checkout. The first run downloads packages. Open http://127.0.0.1:80
 | Linux with Python 3.12, venv, libgomp1 and Node 24 | sh setup.sh --native | Ctrl+C |
 
 Native launch rebuilds the UI and reads exported environment variables. Compose reads .env and keeps data in the operations volume. For scanned PDFs install Tesseract with the required language packs. The Dockerfile installs English, Bengali and Hindi. Text PDFs work without OCR. Verify extracted text before approving a policy.
+
+If the workspace is offline, start the backend and select **Retry**. For a configured account, choose **Sign in**. Inside the workspace use **Find a tool** or Ctrl+K (Cmd+K on macOS), type a keyword, then press Enter. Escape closes the search.
 
 Demo usernames are manager, executive, supervisor and auditor. Each local password is the username followed by **-local-5c!**. Never expose these accounts or demo SSO on a public server.
 

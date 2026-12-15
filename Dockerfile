@@ -3,6 +3,7 @@ WORKDIR /web
 COPY frontend/package*.json ./
 RUN npm ci --no-audit --no-fund
 COPY frontend/ .
+COPY data/sample_sops.json /data/sample_sops.json
 RUN npm run build
 
 FROM python:3.12-slim-bookworm

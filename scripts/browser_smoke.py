@@ -29,7 +29,37 @@ def exercise(browser):
         page.wait_for_timeout(300)
         assert not errors, errors
 
+    page.route("**/api/health", lambda route: route.abort())
     page.goto(base)
+    page.locator(".op-offline").wait_for()
+    page.unroute("**/api/health")
+    click("Retry")
+    page.get_by_text("Open demo workspace", exact=True).wait_for()
+    for width, capture in [(320, None), (390, "CAPTURE_MOBILE"), (1440, "CAPTURE_LANDING")]:
+        page.set_viewport_size({"width": width, "height": 920})
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+        if capture and os.getenv(capture):
+            page.screenshot(path=os.environ[capture], full_page=True)
+    for language in ("বাংলা", "हिन्दी", "English"):
+        click(language)
+        page.locator(".op-route:not(.op-review)").wait_for()
+    click("Escalation")
+    page.locator(".op-review").wait_for()
+    for ticket, held in [("unknown request", True), (" HOW do I track my order ", False)]:
+        page.get_by_label("Try a sample question").fill(ticket)
+        click("Check")
+        assert bool(page.locator(".op-review").count()) == held
+    for _ in range(2):
+        page.get_by_label("Toggle color theme").click()
+    click("Voice studio")
+    click("View full screen")
+    page.locator("dialog img").wait_for()
+    page.keyboard.press("Escape")
+    click("Sign in")
+    page.get_by_label("Show password").click()
+    page.get_by_label("Hide password").wait_for()
+    page.keyboard.press("Escape")
+    click("Open demo workspace")
     click("Manager demo")
     page.wait_for_selector("button.nav")
     assert page.locator("button.nav").count() == 15
@@ -37,6 +67,12 @@ def exercise(browser):
         page.mouse.move(0, 0)
         page.wait_for_timeout(1500)
         page.screenshot(path=os.environ["CAPTURE_OVERVIEW"])
+    page.keyboard.press("Control+k")
+    page.get_by_label("Search tools").wait_for()
+    page.keyboard.type("compliance")
+    page.keyboard.press("Enter")
+    page.get_by_text("Download IST EOD CSV", exact=True).wait_for()
+    go(0)
     page.locator(".review-link").first.click()
     page.wait_for_selector(".ticket")
     for i in range(15):
@@ -56,7 +92,7 @@ def exercise(browser):
     page.get_by_label("Tenant switcher").select_option("2")
     page.get_by_text("No matching interactions.", exact=True).wait_for()
     click("New Interaction")
-    page.locator(".modal textarea").fill("What is our enterprise SLA?")
+    page.locator(".op-intake textarea").fill("What is our enterprise SLA?")
     click("Process Interaction")
     page.locator(".ticket").first.wait_for()
     assert "15-minute" in page.locator("main").inner_text()

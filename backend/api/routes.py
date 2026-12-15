@@ -233,7 +233,7 @@ class OidcDemoLoginInput(Input):
 
 @router.get("/health")
 def health():
-    return {"ok": True, "demo": config.DEMO, "version": "2.0.0"}
+    return {"ok": True, "demo": config.DEMO, "version": "2.0.1"}
 
 
 @router.post("/login")
